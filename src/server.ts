@@ -2,13 +2,19 @@ import "dotenv/config";
 import app from "./app.js";
 import pool from "./config/database.js";
 import { assertProductionSecurityConfig } from "./config/http-security.js";
+import { readDevOtp } from "./config/dev-otp.js";
 import { writeLog } from "./utils/structured-logger.js";
 
 assertProductionSecurityConfig(process.env);
 const PORT = Number(process.env.PORT) || 3000;
-const server = app.listen(PORT, () => {
+const devOtpEnabled = readDevOtp(process.env) !== undefined;
+const onListening = () => {
   writeLog("info", "server.started", { port: PORT });
-});
+};
+// A static-OTP server must never listen on a public network interface.
+const server = devOtpEnabled
+  ? app.listen(PORT, "127.0.0.1", onListening)
+  : app.listen(PORT, onListening);
 
 let stopping = false;
 const SHUTDOWN_TIMEOUT_MS = 15_000;
