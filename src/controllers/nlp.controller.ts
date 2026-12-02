@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import pool from "../config/database.js";
+import type { PoolConnection } from "mysql2/promise";
+import { writeLog } from "../utils/structured-logger.js";
 import { Interpretation, interpretIndonesian, interpretIndonesianWithLLM, NlpProviderError, type Draft } from "../services/nlp.service.js";
 import {
   parseNlpRequest, parseConfirmRequest, validInterpretationId,
@@ -57,6 +59,7 @@ const activityColumns = `idAktivitas, idKegiatan, namaAktivitas,
   async function findConflictingActivities(
     idPengguna: number,
     waktuMulaiIso: string,
+    connection?: PoolConnection,
   ): Promise<Array<{
     idAktivitas: number;
     namaAktivitas: string;
@@ -65,7 +68,7 @@ const activityColumns = `idAktivitas, idKegiatan, namaAktivitas,
     status: string;
   }>> {
     const targetSql = toSql(waktuMulaiIso);
-    const [rows] = await pool.execute<ConflictRow[]>(
+    const [rows] = await (connection ?? pool).execute<ConflictRow[]>(
       `SELECT idAktivitas, namaAktivitas,
               DATE_FORMAT(waktuMulai, '%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,
               DATE_FORMAT(waktuSelesai, '%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,
@@ -78,7 +81,7 @@ const activityColumns = `idAktivitas, idKegiatan, namaAktivitas,
            (waktuSelesai IS NOT NULL AND waktuMulai <= ? AND waktuSelesai > ?)
            OR
            (waktuSelesai IS NULL AND waktuMulai = ?)
-         )`,
+         )${connection ? " FOR UPDATE" : ""}`,
       [idPengguna, targetSql, targetSql, targetSql],
     );
     return rows;
@@ -112,6 +115,7 @@ export async function parseNaturalLanguage(req: Request, res: Response): Promise
     data = await interpretIndonesianWithLLM(checked.data.text, checked.data.timeZone, now);
   } catch (error) {
     if (error instanceof NlpProviderError) {
+      writeLog("warn", "nlp.provider_unavailable", { requestId: res.locals.requestId, errorType: error.name });
       res.status(503).json({
         success: false,
         code: "NLP_UNAVAILABLE",
@@ -152,7 +156,7 @@ export async function parseNaturalLanguage(req: Request, res: Response): Promise
       JSON.stringify(data.missingFields), JSON.stringify(previewIssues),
       checked.data.timeZone, toSql(now.toISOString()), toSql(expires.toISOString())],
   );
-  
+
   res.status(200).json({
     success: true,
     data: {
@@ -276,6 +280,13 @@ export async function confirmInterpretation(req: Request, res: Response): Promis
         res.status(422).json({ success: false, message: "idKegiatan does not belong to current user" });
         return;
       }
+    }
+    // Recheck the FINAL (possibly overridden) start under the common owner lock.
+    // A conflict observed after preview must not silently create another activity.
+    if (draft.waktuMulai && (await findConflictingActivities(owner(res), draft.waktuMulai, connection)).length > 0) {
+      await connection.rollback();
+      res.status(409).json({ success: false, code: "SCHEDULE_CONFLICT", message: "Schedule conflict; choose another time and try again" });
+      return;
     }
     const [inserted] = await connection.execute<ResultSetHeader>(
       `INSERT INTO Aktivitas (idPengguna, idKegiatan, namaAktivitas, waktuMulai, status)

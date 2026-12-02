@@ -82,7 +82,9 @@
             "header": [],
             "url": "{{baseUrl}}/ready",
             "description": "Public readiness check; returns 200 when MySQL is available, 503 otherwise.",
-            "auth": { "type": "noauth" }
+            "auth": {
+              "type": "noauth"
+            }
           },
           "response": []
         }
@@ -1473,7 +1475,7 @@
               }
             ],
             "url": "{{baseUrl}}/ai/parse",
-            "description": "Parser deterministic Indonesian. Dynamic date resolved using backend referenceAt; does not write Activity.",
+            "description": "Gemini-assisted Indonesian parsing with deterministic validation (local parsing when no key configured). HTTP 200 READY or NEEDS_CLARIFICATION, conflicts advisory; no activity is written. Preview expires after 15 minutes. 429 local budget; 503 NLP_UNAVAILABLE. Use synthetic input when a live provider is enabled.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"text\": \"Ingatkan saya mengerjakan laporan besok jam 8 malam\",\n  \"timeZone\": \"Asia/Makassar\",\n  \"locale\": \"id-ID\"\n}",
@@ -1512,7 +1514,7 @@
               }
             ],
             "url": "{{baseUrl}}/ai/interpretations/{{nlpInterpretationId}}",
-            "description": ""
+            "description": "Returns owned preview; READY, NEEDS_CLARIFICATION, CONFIRMED or EXPIRED. Stored issues remain available; conflicts array is only returned by parse. CONFIRMED includes saved result."
           },
           "response": [],
           "event": [
@@ -1546,7 +1548,7 @@
               }
             ],
             "url": "{{baseUrl}}/ai/interpretations/{{nlpInterpretationId}}/confirm",
-            "description": "First confirmation HTTP 201. Exact replay HTTP 200 with replayed: true; cannot create duplicates.",
+            "description": "First confirmation HTTP 201; identical replay HTTP 200 with replayed=true. 409 SCHEDULE_CONFLICT, DRAFT_EXPIRED, DRAFT_NOT_READY or CONFIRM_PAYLOAD_CONFLICT. When changing a reminder draft start, explicitly override reminderTriggerAt or null. 429 local budget. For a happy-path run, use an unused slot.",
             "body": {
               "mode": "raw",
               "raw": "{}",
@@ -1589,7 +1591,7 @@
               }
             ],
             "url": "{{baseUrl}}/ai/parse",
-            "description": "Should return NEEDS_CLARIFICATION. Do not submit confirm for this draft.",
+            "description": "HTTP 200 NEEDS_CLARIFICATION; do not confirm. Rephrase with complete date and time. 429 local budget or 503 NLP_UNAVAILABLE may occur.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"text\": \"Ingatkan saya bayar listrik besok jam 8\",\n  \"timeZone\": \"Asia/Makassar\",\n  \"locale\": \"id-ID\"\n}",
@@ -1609,7 +1611,8 @@
                 "exec": [
                   "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.be.oneOf([200]));",
                   "const r = pm.response.json();",
-                  "pm.test(\"Response success\", () => pm.expect(r.success).to.eql(true));"
+                  "pm.test(\"Response success\", () => pm.expect(r.success).to.eql(true));",
+                  "pm.test(\"Clarification required\", () => pm.expect(r.data.state).to.eql(\"NEEDS_CLARIFICATION\"));"
                 ]
               }
             }
@@ -1632,7 +1635,7 @@
               }
             ],
             "url": "{{baseUrl}}/ai/parse",
-            "description": "Rule-based NLP slice does not implement DELETE/UPDATE/QUERY.",
+            "description": "HTTP 422 INTENT_UNSUPPORTED. NLP supports creation only; DELETE/UPDATE/QUERY are not supported. Unsupported commands do not call Gemini.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"text\": \"Hapus semua jadwal saya\",\n  \"timeZone\": \"Asia/Makassar\",\n  \"locale\": \"id-ID\"\n}",

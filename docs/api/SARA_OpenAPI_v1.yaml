@@ -884,27 +884,72 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  # SARA_NLP_CONTRACT_V3
   /api/ai/parse:
     post:
       tags:
       - NLP
       summary: Parse Indonesian command to interpretation preview
+      description: >-
+        Creates an owned preview, not an activity. Uses Gemini when configured and
+        a conservative deterministic parser as validation; without a key uses local
+        parsing. READY and NEEDS_CLARIFICATION are both HTTP 200. A preview expires
+        after 15 minutes. Conflicts are advisory until confirmation. The shared IP
+        budget is 30 parse/confirm calls per 15 minutes, and parse also has a
+        10-call per account budget per 15 minutes.
       operationId: postApiAiParse
       responses:
         '200':
-          $ref: '#/components/responses/OK'
+          description: Preview created (not an activity)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpParseEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
-        '422':
-          $ref: '#/components/responses/Unprocessable'
-        '500':
-          $ref: '#/components/responses/ServerError'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '422':
+          description: Invalid input or unsupported intent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpError'
+              examples:
+                unsupported:
+                  value:
+                    success: false
+                    code: INTENT_UNSUPPORTED
+                    message: Unsupported command.
+                invalid:
+                  value:
+                    success: false
+                    message: text must contain 4-500 characters
+        '429':
+          description: Local request budget exceeded; retry after the indicated delay.
+          headers:
+            Retry-After:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpError'
+              example:
+                success: false
+                message: Too many NLP requests. Try again later.
+        '503':
+          description: Provider unavailable, invalid response, timeout, or concurrency capacity reached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpError'
+              example:
+                success: false
+                code: NLP_UNAVAILABLE
+                message: AI parser service is temporarily unavailable.
       requestBody:
         required: true
         content:
@@ -916,57 +961,135 @@ paths:
       tags:
       - NLP
       summary: Read owned NLP interpretation
+      description: >-
+        Returns the stored preview, including its saved issues. EXPIRED and CONFIRMED
+        are HTTP 200 states. The conflicts array from parse is not included here;
+        stored issues are not a fresh conflict check. CONFIRMED includes result.
       operationId: getApiAiInterpretationsById
       responses:
         '200':
-          $ref: '#/components/responses/OK'
+          description: Owned interpretation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpReadEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
-        '422':
-          $ref: '#/components/responses/Unprocessable'
-        '500':
-          $ref: '#/components/responses/ServerError'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
         '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
+          description: Owned interpretation not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpError'
+        '422':
+          description: Invalid interpretation ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpError'
       parameters:
       - name: id
         in: path
         required: true
         schema:
           type: string
-        description: Owned resource ID (integer or UUID, depending on module)
+          format: uuid
+        description: Owned interpretation UUID
   /api/ai/interpretations/{id}/confirm:
     post:
       tags:
       - NLP
       summary: Confirm NLP activity creation once
+      description: >-
+        Only READY, unexpired previews can be confirmed. The final start time is
+        checked again under the owner lock. If a draft has a reminder, changing
+        waktuMulai requires an explicit reminderTriggerAt override or null.
+        A conflict rolls back the transaction; choose another time or parse again.
+        The shared IP budget is 30 parse/confirm requests per 15 minutes.
       operationId: postApiAiInterpretationsByIdConfirm
       responses:
         '201':
-          $ref: '#/components/responses/Created'
+          description: Activity created; replayed is false
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpConfirmEnvelope'
+        '200':
+          description: Identical confirmation replay; replayed is true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpConfirmEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
-        '422':
-          $ref: '#/components/responses/Unprocessable'
-        '500':
-          $ref: '#/components/responses/ServerError'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: Owned interpretation not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpError'
+        '422':
+          description: Invalid overrides, ownership or time validation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpError'
         '409':
-          $ref: '#/components/responses/Conflict'
+          description: Schedule or draft state conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpError'
+              examples:
+                scheduleConflict:
+                  value:
+                    success: false
+                    code: SCHEDULE_CONFLICT
+                    message: Schedule conflict; choose another time and try again
+                expired:
+                  value:
+                    success: false
+                    code: DRAFT_EXPIRED
+                    message: Interpretation expired; parse the command again
+                notReady:
+                  value:
+                    success: false
+                    code: DRAFT_NOT_READY
+                    message: Ambiguous command; rephrase and parse again
+                replayMismatch:
+                  value:
+                    success: false
+                    code: CONFIRM_PAYLOAD_CONFLICT
+                    message: Interpretation already confirmed with different overrides
+        '429':
+          description: Local request budget exceeded; retry after the indicated delay.
+          headers:
+            Retry-After:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NlpError'
+              example:
+                success: false
+                message: Too many NLP requests. Try again later.
       parameters:
       - name: id
         in: path
         required: true
         schema:
           type: string
-        description: Owned resource ID (integer or UUID, depending on module)
+          format: uuid
+        description: Owned interpretation UUID
       requestBody:
         required: true
         content:
@@ -1250,25 +1373,228 @@ components:
           type: string
     NlpParse:
       type: object
-      required:
-      - text
-      - timeZone
+      additionalProperties: false
+      required: [text, timeZone]
       properties:
         text:
           type: string
+          minLength: 4
+          maxLength: 500
+          description: Must have at least four characters after trimming.
         timeZone:
           type: string
+          minLength: 3
+          maxLength: 80
+          description: Recognized IANA timezone.
           example: Asia/Makassar
         locale:
           type: string
-          example: id-ID
+          enum: [id-ID]
+          default: id-ID
     NlpConfirm:
       type: object
+      additionalProperties: false
       description: Optional validated overrides; empty object is valid.
       properties:
         overrides:
           type: object
-          additionalProperties: true
+          additionalProperties: false
+          properties:
+            namaAktivitas:
+              type: string
+              minLength: 1
+              maxLength: 200
+              description: Trimmed nonempty activity name.
+            waktuMulai:
+              type: string
+              format: date-time
+              nullable: true
+            reminderTriggerAt:
+              type: string
+              format: date-time
+              nullable: true
+            idKegiatan:
+              type: integer
+              minimum: 1
+              maximum: 4294967295
+              nullable: true
+    NlpDraft:
+      type: object
+      required: [namaAktivitas, waktuMulai, reminderTriggerAt, idKegiatan]
+      properties:
+        namaAktivitas:
+          type: string
+          description: May be empty or invalid in a clarification preview.
+        waktuMulai:
+          type: string
+          format: date-time
+          nullable: true
+        reminderTriggerAt:
+          type: string
+          format: date-time
+          nullable: true
+        idKegiatan:
+          type: integer
+          nullable: true
+    NlpConflict:
+      type: object
+      required: [idAktivitas, namaAktivitas, waktuMulai, waktuSelesai, status]
+      properties:
+        idAktivitas:
+          type: integer
+        namaAktivitas:
+          type: string
+        waktuMulai:
+          type: string
+          format: date-time
+        waktuSelesai:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+    NlpPreview:
+      type: object
+      required: [id, intent, state, structuredDraft, missingFields, issues, referenceAt, timeZone, expiresAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        intent:
+          type: string
+          enum: [CREATE_ACTIVITY]
+        state:
+          type: string
+          enum: [READY, NEEDS_CLARIFICATION, CONFIRMED, EXPIRED]
+        structuredDraft:
+          $ref: '#/components/schemas/NlpDraft'
+        missingFields:
+          type: array
+          items:
+            type: string
+            enum: [namaAktivitas, tanggal, waktuMulai]
+        issues:
+          type: array
+          items:
+            type: string
+        referenceAt:
+          type: string
+          format: date-time
+        timeZone:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+    NlpParseEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          allOf:
+          - $ref: '#/components/schemas/NlpPreview'
+          - type: object
+            required: [conflicts]
+            properties:
+              state:
+                type: string
+                enum: [READY, NEEDS_CLARIFICATION]
+              conflicts:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NlpConflict'
+    NlpReadEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          allOf:
+          - $ref: '#/components/schemas/NlpPreview'
+          - type: object
+            properties:
+              result:
+                $ref: '#/components/schemas/NlpConfirmedResult'
+    NlpConfirmedResult:
+      type: object
+      required: [interpretationId, activity, reminder]
+      properties:
+        interpretationId:
+          type: string
+          format: uuid
+        activity:
+          type: object
+          required: [idAktivitas, idKegiatan, namaAktivitas, waktuMulai, waktuSelesai, kategori, prioritas, lokasi, status]
+          properties:
+            idAktivitas:
+              type: integer
+            idKegiatan:
+              type: integer
+              nullable: true
+            namaAktivitas:
+              type: string
+            waktuMulai:
+              type: string
+              format: date-time
+              nullable: true
+            waktuSelesai:
+              type: string
+              format: date-time
+              nullable: true
+            kategori:
+              type: string
+              nullable: true
+            prioritas:
+              type: string
+              nullable: true
+            lokasi:
+              type: string
+              nullable: true
+            status:
+              type: string
+        reminder:
+          type: object
+          nullable: true
+          required: [idReminder, idAktivitas, triggerAt, status]
+          properties:
+            idReminder:
+              type: integer
+            idAktivitas:
+              type: integer
+            triggerAt:
+              type: string
+              format: date-time
+            status:
+              type: string
+              enum: [PENDING]
+    NlpConfirmEnvelope:
+      type: object
+      required: [success, replayed, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        replayed:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/NlpConfirmedResult'
+    NlpError:
+      type: object
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        message:
+          type: string
+        code:
+          type: string
+        requestId:
+          type: string
     SmartSuggestion:
       type: object
       required:
