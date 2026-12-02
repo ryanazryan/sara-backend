@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import pool from "../config/database.js";
+import { devOtpForEmail } from "../config/dev-otp.js";
 import {
   createOtp,
   hashPassword,
@@ -42,7 +43,8 @@ async function findUser(email: string): Promise<UserRow | null> {
 }
 
 async function createAndEmailOtp(idPengguna: number, email: string): Promise<void> {
-  const code = createOtp();
+  const staticCode = devOtpForEmail(email, process.env);
+  const code = staticCode ?? createOtp();
   await pool.execute(
     `INSERT INTO email_verification_codes
      (idPengguna, codeHash, expiresAt, attempts, createdAt)
@@ -54,7 +56,7 @@ async function createAndEmailOtp(idPengguna: number, email: string): Promise<voi
        createdAt = UTC_TIMESTAMP()`,
     [idPengguna, otpDigest(idPengguna, code)],
   );
-  await sendVerificationCode(email, code);
+  if (staticCode === undefined) await sendVerificationCode(email, code);
 }
 
 export async function register(req: Request, res: Response): Promise<void> {
