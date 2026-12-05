@@ -63,7 +63,7 @@ function fromOpenApi() {
   const result = new Set();
   let current = null;
   for (const line of yaml.split(/\r?\n/)) {
-    const pathname = /^  (\/api\/[^:\s]+):\s*$/.exec(line);
+    const pathname = /^  (\/api(?:\/[^:\s]+)?):\s*$/.exec(line);
     if (pathname) { current = pathname[1]; continue; }
     if (/^[^\s#]/.test(line)) current = null;
     const method = /^    (get|post|patch|delete|put):\s*$/.exec(line);
