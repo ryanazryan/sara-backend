@@ -25,6 +25,54 @@ tags:
 - name: NLP
 - name: Assistance
 paths:
+  /api:
+    get:
+      tags:
+      - Health
+      summary: Public API index
+      description: Returns HTML for browser clients or JSON service metadata. This is not a dependency health check.
+      operationId: getApiIndex
+      security: []
+      responses:
+        '200':
+          description: API information
+          headers:
+            Vary:
+              schema:
+                type: string
+                example: Accept
+          content:
+            text/html:
+              schema:
+                type: string
+            application/json:
+              schema:
+                type: object
+                required: [success, name, description, apiVersion, links]
+                properties:
+                  success:
+                    type: boolean
+                    enum: [true]
+                  name:
+                    type: string
+                    example: SARA Backend API
+                  description:
+                    type: string
+                  apiVersion:
+                    type: string
+                    example: v1
+                  links:
+                    type: object
+                    required: [health, readiness]
+                    properties:
+                      health:
+                        type: string
+                        example: /api/health
+                      readiness:
+                        type: string
+                        example: /api/ready
+        '406':
+          description: Requested representation is not supported
   /api/health:
     get:
       tags:

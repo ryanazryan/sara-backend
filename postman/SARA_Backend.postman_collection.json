@@ -42,6 +42,37 @@
       "description": "Endpoint publik untuk memastikan server aktif.",
       "item": [
         {
+          "name": "API index (JSON)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/",
+            "description": "Public API information. Use /health and /ready for real checks.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Public API metadata\", () => { const r = pm.response.json(); pm.expect(r.success).to.eql(true); pm.expect(r.links.health).to.eql(\"/api/health\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Health check",
           "request": {
             "method": "GET",

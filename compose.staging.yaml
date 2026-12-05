@@ -5,6 +5,7 @@ services:
     # Caddy is the single trusted proxy hop for IP-based rate limiting.
     environment:
       TRUST_PROXY_HOPS: "1"
+      SARA_DEPLOYMENT_ENV: staging
   reverse-proxy:
     image: caddy:2.10
     environment:
