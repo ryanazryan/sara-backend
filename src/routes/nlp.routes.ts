@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { requireAuth } from "../middlewares/auth.middleware.js";
-import { parseNaturalLanguage, readInterpretation, confirmInterpretation } from "../controllers/nlp.controller.js";
+import { parseNaturalLanguage, readInterpretation, confirmInterpretation, readInterpretationConflicts } from "../controllers/nlp.controller.js";
+import { createConversation, listConversations, readConversation, appendConversationMessage, reviseConversation, deleteConversation } from "../controllers/conversation.controller.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -17,4 +18,11 @@ const accountParseLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10,
 router.post("/parse", parseLimiter, accountParseLimiter, parseNaturalLanguage);
 router.get("/interpretations/:id", readInterpretation);
 router.post("/interpretations/:id/confirm", parseLimiter, confirmInterpretation);
+router.get("/interpretations/:id/conflicts", parseLimiter, readInterpretationConflicts);
+router.post("/conversations", parseLimiter, createConversation);
+router.get("/conversations", listConversations);
+router.get("/conversations/:id", readConversation);
+router.post("/conversations/:id/messages", parseLimiter, accountParseLimiter, appendConversationMessage);
+router.post("/conversations/:id/revise", parseLimiter, reviseConversation);
+router.delete("/conversations/:id", parseLimiter, deleteConversation);
 export default router;

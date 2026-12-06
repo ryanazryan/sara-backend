@@ -23,6 +23,10 @@ type ActivityRow = RowDataPacket & {
 };
 type HistoryRow = RowDataPacket & {
   idHistory: number;
+  actorIdPengguna: number | null;
+  actorSource: string;
+  requestId: string | null;
+  actorReferenceId: string | null;
   idAktivitas: number;
   eventType: string;
   oldStatus: string | null;
@@ -36,7 +40,7 @@ const columns = `idAktivitas, idKegiatan, namaAktivitas,
   DATE_FORMAT(waktuMulai, '%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,
   DATE_FORMAT(waktuSelesai, '%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,
   kategori, prioritas, lokasi, catatan, status`;
-const historyColumns = `idHistory, idAktivitas, eventType, oldStatus, newStatus, changes,
+const historyColumns = `idHistory, idAktivitas, eventType, oldStatus, newStatus, changes, actorIdPengguna, actorSource, requestId, actorReferenceId,
   DATE_FORMAT(occurredAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS occurredAt`;
 
 function owner(res: Response): number {
