@@ -785,10 +785,10 @@
               }
             ],
             "url": "{{baseUrl}}/aktivitas",
-            "description": "Contoh standalone activity (idKegiatan null). Jadwal digenerate otomatis untuk esok hari.",
+            "description": "Contoh standalone activity (idKegiatan null). Jadwal digenerate otomatis untuk esok hari. Catatan opsional. Untuk menyimpan reminder atomik, tambahkan reminder: { triggerAt: ISO timestamp, expiresAt: null }; lihat docs/ACTIVITY_NOTES_REMINDER.md.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"namaAktivitas\": \"Review tugas SARA\",\n  \"idKegiatan\": null,\n  \"waktuMulai\": \"{{activityStartAt}}\",\n  \"waktuSelesai\": \"{{activityEndAt}}\",\n  \"kategori\": \"Kuliah\",\n  \"prioritas\": \"Tinggi\",\n  \"lokasi\": null,\n  \"status\": \"TO DO\"\n}",
+              "raw": "{\n  \"namaAktivitas\": \"Review tugas SARA\",\n  \"idKegiatan\": null,\n  \"waktuMulai\": \"{{activityStartAt}}\",\n  \"waktuSelesai\": \"{{activityEndAt}}\",\n  \"kategori\": \"Kuliah\",\n  \"prioritas\": \"Tinggi\",\n  \"lokasi\": null,\n  \"status\": \"TO DO\",\n  \"catatan\": \"Siapkan slide demo dan catatan evaluasi kelompok.\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

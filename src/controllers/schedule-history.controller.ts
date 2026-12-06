@@ -18,6 +18,7 @@ type ActivityRow = RowDataPacket & {
   kategori: string | null;
   prioritas: string | null;
   lokasi: string | null;
+  catatan: string | null;
   status: string;
 };
 type HistoryRow = RowDataPacket & {
@@ -34,7 +35,7 @@ type ExistsRow = RowDataPacket & { found: number };
 const columns = `idAktivitas, idKegiatan, namaAktivitas,
   DATE_FORMAT(waktuMulai, '%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,
   DATE_FORMAT(waktuSelesai, '%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,
-  kategori, prioritas, lokasi, status`;
+  kategori, prioritas, lokasi, catatan, status`;
 const historyColumns = `idHistory, idAktivitas, eventType, oldStatus, newStatus, changes,
   DATE_FORMAT(occurredAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS occurredAt`;
 

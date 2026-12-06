@@ -32,6 +32,7 @@ type ActivityRow = RowDataPacket & {
   kategori: string | null;
   prioritas: string | null;
   lokasi: string | null;
+  catatan: string | null;
   status: string;
 };
 type ConflictRow = RowDataPacket & {
@@ -54,7 +55,7 @@ const selectColumns = `idInterpretation, intent, state, structuredDraft, missing
 const activityColumns = `idAktivitas, idKegiatan, namaAktivitas,
   DATE_FORMAT(waktuMulai, '%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,
   DATE_FORMAT(waktuSelesai, '%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,
-  kategori, prioritas, lokasi, status`;
+  kategori, prioritas, lokasi, catatan, status`;
 
   async function findConflictingActivities(
     idPengguna: number,
@@ -133,6 +134,8 @@ export async function parseNaturalLanguage(req: Request, res: Response): Promise
     });
     return;
   }
+  // Explicit user notes are not sent to the model or inferred by it.
+  if (checked.data.catatan !== undefined) data.structuredDraft.catatan = checked.data.catatan;
   const conflicts =
     data.state === "READY" && data.structuredDraft.waktuMulai
       ? await findConflictingActivities(owner(res), data.structuredDraft.waktuMulai)
@@ -289,9 +292,9 @@ export async function confirmInterpretation(req: Request, res: Response): Promis
       return;
     }
     const [inserted] = await connection.execute<ResultSetHeader>(
-      `INSERT INTO Aktivitas (idPengguna, idKegiatan, namaAktivitas, waktuMulai, status)
-       VALUES (?, ?, ?, ?, 'TO DO')`,
-      [owner(res), draft.idKegiatan, draft.namaAktivitas, draft.waktuMulai ? toSql(draft.waktuMulai) : null],
+      `INSERT INTO Aktivitas (idPengguna, idKegiatan, namaAktivitas, waktuMulai, catatan, status)
+       VALUES (?, ?, ?, ?, ?, 'TO DO')`,
+      [owner(res), draft.idKegiatan, draft.namaAktivitas, draft.waktuMulai ? toSql(draft.waktuMulai) : null, draft.catatan ?? null],
     );
     let reminderId: number | null = null;
     if (draft.reminderTriggerAt) {

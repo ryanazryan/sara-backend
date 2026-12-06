@@ -3,6 +3,8 @@ import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import pool from "../config/database.js";
 import { lockScheduleOwner, shiftActiveReminders, ScheduleConsistencyConflict, utcMs } from "../services/schedule-consistency.service.js";
 import { parseAktivitas, parseId, parsePagination } from "../validators/activity.validators.js";
+import { parseActivityCreate } from "../validators/activity-create.validators.js";
+import { isFutureReminder } from "../validators/reminder.validators.js";
 
 type AktivitasRow = RowDataPacket & {
   idAktivitas: number;
@@ -13,6 +15,7 @@ type AktivitasRow = RowDataPacket & {
   kategori: string | null;
   prioritas: string | null;
   lokasi: string | null;
+  catatan: string | null;
   status: string;
 };
 
@@ -29,6 +32,7 @@ const columns = `
   kategori,
   prioritas,
   lokasi,
+  catatan,
   status
 `;
 
@@ -111,12 +115,14 @@ export async function readAktivitas(req: Request, res: Response): Promise<void> 
 }
 
 export async function createAktivitas(req: Request, res: Response): Promise<void> {
-  const parsed = parseAktivitas(req.body);
+  const parsed = parseActivityCreate(req.body);
   if (!parsed.ok) { res.status(422).json({ success: false, message: parsed.message }); return; }
-  const data = parsed.data;
+  const { activity: data, reminder } = parsed.data;
   if (!data.namaAktivitas) { res.status(422).json({ success: false, message: "namaAktivitas is required" }); return; }
   const connection = await pool.getConnection();
   let insertedId: number;
+  let createdActivity: AktivitasRow;
+  let createdReminder: { idReminder: number; idAktivitas: number; triggerAt: string; expiresAt: string | null; status: "PENDING" } | null = null;
   try {
     await connection.beginTransaction();
     if (!(await lockScheduleOwner(connection, userId(res)))) {
@@ -133,16 +139,34 @@ export async function createAktivitas(req: Request, res: Response): Promise<void
     const [inserted] = await connection.execute<ResultSetHeader>(
       `INSERT INTO Aktivitas
        (idPengguna, idKegiatan, namaAktivitas, waktuMulai, waktuSelesai,
-        kategori, prioritas, lokasi, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        kategori, prioritas, lokasi, catatan, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [userId(res), data.idKegiatan ?? null, data.namaAktivitas, data.waktuMulai ?? null,
         data.waktuSelesai ?? null, data.kategori ?? null, data.prioritas ?? null,
-        data.lokasi ?? null, data.status ?? "TO DO"],
+        data.lokasi ?? null, data.catatan ?? null, data.status ?? "TO DO"],
     );
     insertedId = inserted.insertId;
+    if (reminder) {
+      // Recheck wall clock after obtaining the common schedule owner lock.
+      if (!isFutureReminder(reminder.triggerAt, reminder.expiresAt)) {
+        await connection.rollback(); res.status(422).json({ success: false, message: "Reminder trigger must be in future" }); return;
+      }
+      const [r] = await connection.execute<ResultSetHeader>(
+        "INSERT INTO activity_reminders (idAktivitas, triggerAt, expiresAt, status, createdAt, updatedAt) VALUES (?, ?, ?, 'PENDING', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))",
+        [insertedId, reminder.triggerAt, reminder.expiresAt],
+      );
+      const iso = (value: string) => value.replace(" ", "T") + "Z";
+      createdReminder = { idReminder: r.insertId, idAktivitas: insertedId, triggerAt: iso(reminder.triggerAt),
+        expiresAt: reminder.expiresAt === null ? null : iso(reminder.expiresAt), status: "PENDING" };
+    }
+    const [created] = await connection.execute<AktivitasRow[]>(
+      `SELECT ${columns} FROM Aktivitas WHERE idAktivitas = ? AND idPengguna = ?`, [insertedId, userId(res)],
+    );
+    if (!created[0]) throw new Error("Created activity could not be read");
+    createdActivity = created[0];
     await connection.commit();
   } catch (error) { await connection.rollback(); throw error; }
   finally { connection.release(); }
-  res.status(201).json({ success: true, data: await getOwned(insertedId, userId(res)) });
+  res.status(201).json({ success: true, data: createdActivity, ...(reminder === undefined ? {} : { reminder: createdReminder }) });
 }
 
 export async function updateAktivitas(req: Request, res: Response): Promise<void> {

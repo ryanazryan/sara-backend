@@ -471,6 +471,7 @@ paths:
       tags:
       - Aktivitas
       summary: Create activity
+      description: Optionally create one reminder in the same transaction. Response data remains the activity; a top-level reminder is present only when supplied in the request.
       operationId: postApiAktivitas
       responses:
         '201':
@@ -1512,8 +1513,26 @@ components:
         lokasi:
           type: string
           nullable: true
+        catatan:
+          type: string
+          nullable: true
+          maxLength: 5000
         status:
           type: string
+        reminder:
+          type: object
+          nullable: true
+          additionalProperties: false
+          required: [triggerAt]
+          description: Optional atomic inline reminder. Requires a scheduled activity; trigger must be future and no later than start.
+          properties:
+            triggerAt:
+              type: string
+              format: date-time
+            expiresAt:
+              type: string
+              format: date-time
+              nullable: true
     ActivityPatch:
       type: object
       description: Partial ActivityCreate; moving start also shifts PENDING reminders or returns 409 if unsafe.
@@ -1540,6 +1559,10 @@ components:
         lokasi:
           type: string
           nullable: true
+        catatan:
+          type: string
+          nullable: true
+          maxLength: 5000
         status:
           type: string
     StatusUpdate:
@@ -1591,6 +1614,10 @@ components:
           maxLength: 80
           description: Recognized IANA timezone.
           example: Asia/Makassar
+        catatan:
+          type: string
+          nullable: true
+          maxLength: 5000
         locale:
           type: string
           enum: [id-ID]
@@ -1604,6 +1631,10 @@ components:
           type: object
           additionalProperties: false
           properties:
+            catatan:
+              type: string
+              nullable: true
+              maxLength: 5000
             namaAktivitas:
               type: string
               minLength: 1
@@ -1626,6 +1657,10 @@ components:
       type: object
       required: [namaAktivitas, waktuMulai, reminderTriggerAt, idKegiatan]
       properties:
+        catatan:
+          type: string
+          nullable: true
+          maxLength: 5000
         namaAktivitas:
           type: string
           description: May be empty or invalid in a clarification preview.
@@ -1758,6 +1793,10 @@ components:
             lokasi:
               type: string
               nullable: true
+            catatan:
+              type: string
+              nullable: true
+              maxLength: 5000
             status:
               type: string
         reminder:
