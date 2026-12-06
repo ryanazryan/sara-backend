@@ -1,3 +1,4 @@
+import { isTerminalActivity } from "../services/activity-lifecycle.service.js";
 import { parseAktivitas, type AktivitasFields, type Validation } from "./activity.validators.js";
 import { isFutureReminder, parseReminder } from "./reminder.validators.js";
 
@@ -13,6 +14,7 @@ export function parseActivityCreate(input: unknown): Validation<ActivityCreateIn
   const activity = parsed.data;
   if (reminder === undefined) return { ok: true, data: { activity } };
   if (reminder === null) return { ok: true, data: { activity, reminder: null } };
+  if (isTerminalActivity(activity.status ?? "TO DO")) return invalid("Terminal activities cannot have active reminders");
   const checked = parseReminder(reminder);
   if (!checked.ok) return invalid(checked.message);
   const triggerAt = checked.data.triggerAt;

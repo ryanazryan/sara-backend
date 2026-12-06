@@ -1,3 +1,4 @@
+import { activeReminderColumn, activityReadModel } from "../services/activity-lifecycle.service.js";
 import type { Request, Response } from "express";
 import type { RowDataPacket } from "mysql2";
 import pool from "../config/database.js";
@@ -20,6 +21,7 @@ type ActivityRow = RowDataPacket & {
   lokasi: string | null;
   catatan: string | null;
   status: string;
+  hasReminder?: number | boolean;
 };
 type HistoryRow = RowDataPacket & {
   idHistory: number;
@@ -56,14 +58,14 @@ export async function listSchedule(req: Request, res: Response): Promise<void> {
   const { from, to, limit, offset } = parsed.data;
   // Half-open [from, to); intervals overlap, start-only activities are points.
   const [rows] = await pool.execute<ActivityRow[]>(
-    `SELECT ${columns} FROM Aktivitas
+    `SELECT ${columns}, ${activeReminderColumn} FROM Aktivitas a
      WHERE idPengguna = ? AND waktuMulai IS NOT NULL AND waktuMulai < ?
        AND ((waktuSelesai IS NOT NULL AND waktuSelesai > ?)
          OR (waktuSelesai IS NULL AND waktuMulai >= ?))
      ORDER BY waktuMulai ASC, idAktivitas ASC LIMIT ? OFFSET ?`,
     [owner(res), to, from, from, limit, offset],
   );
-  res.json({ success: true, data: rows, pagination: { limit, offset, count: rows.length },
+  res.json({ success: true, data: rows.map(activityReadModel), pagination: { limit, offset, count: rows.length },
     range: { from: `${from.replace(" ", "T")}Z`, to: `${to.replace(" ", "T")}Z` } });
 }
 
@@ -75,14 +77,14 @@ export async function listScheduleConflicts(req: Request, res: Response): Promis
   }
   const { start, end, excludeActivityId } = parsed.data;
   const [rows] = await pool.execute<ActivityRow[]>(
-    `SELECT ${columns} FROM Aktivitas
+    `SELECT ${columns}, ${activeReminderColumn} FROM Aktivitas a
      WHERE idPengguna = ? AND waktuMulai IS NOT NULL AND waktuSelesai IS NOT NULL
        AND waktuMulai < ? AND waktuSelesai > ?
        AND (? IS NULL OR idAktivitas <> ?)
      ORDER BY waktuMulai ASC, idAktivitas ASC LIMIT 100`,
     [owner(res), end, start, excludeActivityId, excludeActivityId],
   );
-  res.json({ success: true, data: { conflicts: rows } });
+  res.json({ success: true, data: { conflicts: rows.map(activityReadModel) } });
 }
 
 export async function listHistory(req: Request, res: Response): Promise<void> {

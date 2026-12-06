@@ -25,7 +25,7 @@ export async function queueDueNotifications(): Promise<number> {
      FROM activity_reminders r
      JOIN Aktivitas a ON a.idAktivitas = r.idAktivitas
      JOIN notification_devices d ON d.idPengguna = a.idPengguna
-     WHERE r.status = 'DUE' AND r.dueAt IS NOT NULL
+     WHERE r.status = 'DUE' AND r.dueAt IS NOT NULL AND a.status NOT IN ('DONE','CANCELLED')
        AND (r.expiresAt IS NULL OR r.expiresAt > UTC_TIMESTAMP(6))
        AND r.dueAt > DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 24 HOUR)
        AND d.active = 1 AND d.notificationPermission = 'GRANTED'

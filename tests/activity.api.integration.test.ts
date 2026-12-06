@@ -117,7 +117,7 @@ test("Kegiatan/Aktivitas HTTP API enforces ownership and nullable grouping", asy
     assert.equal((await call("DELETE", `/api/kegiatan/${kegiatanId}`, tokenA)).status, 409);
     assert.equal((await call("GET", "/api/aktivitas?limit=10&offset=0", tokenA)).status, 200);
     assert.equal(
-      (await call("PATCH", `/api/aktivitas/${activityId}`, tokenB, { status: "Selesai" })).status,
+      (await call("PATCH", `/api/aktivitas/${activityId}`, tokenB, { status: "DONE" })).status,
       404,
     );
     assert.equal(

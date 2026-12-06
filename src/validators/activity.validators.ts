@@ -1,3 +1,5 @@
+import { isActivityStatus } from "../services/activity-lifecycle.service.js";
+
 // Payload validation for SARA's Kegiatan and Aktivitas Candidate MVP APIs.
 // User ownership is derived exclusively from JWT; never from request bodies.
 
@@ -190,7 +192,7 @@ export function parseAktivitas(input: unknown, patch = false): Validation<Aktivi
   }
   if (Object.hasOwn(body, "status")) {
     const parsed = text(body.status, 50, false);
-    if (typeof parsed !== "string") return invalid("status must be 1-50 characters");
+    if (!isActivityStatus(parsed)) return invalid("status must be TO DO, IN PROGRESS, DONE or CANCELLED");
     data.status = parsed;
   } else if (!patch) data.status = "TO DO";
 

@@ -8,7 +8,7 @@ import { unreadInboxCount } from "../services/inbox.service.js";
 type SummaryRow=RowDataPacket&{totalToday:number|string;completedToday:number|string;pendingToday:number|string;cancelledToday:number|string;overdueToday:number|string};
 const pending="a.status NOT IN ('DONE','CANCELLED')";
 const todayWhere="a.idPengguna=? AND a.waktuMulai < ? AND (a.waktuMulai >= ? OR a.waktuSelesai > ?)";
-const columns=`a.idAktivitas,a.idKegiatan,a.namaAktivitas,DATE_FORMAT(a.waktuMulai,'%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,DATE_FORMAT(a.waktuSelesai,'%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,a.kategori,a.prioritas,a.lokasi,a.catatan,a.status,EXISTS(SELECT 1 FROM activity_reminders r WHERE r.idAktivitas=a.idAktivitas AND r.status IN ('PENDING','DUE') AND (r.expiresAt IS NULL OR r.expiresAt>?)) AS hasReminder`;
+const columns=`a.idAktivitas,a.idKegiatan,a.namaAktivitas,DATE_FORMAT(a.waktuMulai,'%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,DATE_FORMAT(a.waktuSelesai,'%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,a.kategori,a.prioritas,a.lokasi,a.catatan,a.status,(a.status NOT IN ('DONE','CANCELLED') AND EXISTS(SELECT 1 FROM activity_reminders r WHERE r.idAktivitas=a.idAktivitas AND r.status IN ('PENDING','DUE') AND (r.expiresAt IS NULL OR r.expiresAt>?))) AS hasReminder`;
 export async function dashboardOverview(req:Request,res:Response):Promise<void>{
   const checked=parseDashboardQuery(req.query);
   if(!checked.ok){res.status(422).json({success:false,message:checked.message});return;}

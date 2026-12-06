@@ -1,3 +1,4 @@
+import { isTerminalActivity } from "../services/activity-lifecycle.service.js";
 import type { Request, Response } from "express";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import pool from "../config/database.js";
@@ -128,14 +129,20 @@ export async function createReminder(req: Request, res: Response): Promise<void>
     if (!(await lockScheduleOwner(connection, userId(res)))) {
       await connection.rollback(); res.status(401).json({ success: false, message: "Invalid account" }); return;
     }
-    const [owned] = await connection.execute<ExistsRow[]>(
-      "SELECT 1 AS found FROM Aktivitas WHERE idAktivitas = ? AND idPengguna = ? FOR UPDATE",
+    const [owned] = await connection.execute<(RowDataPacket & { status: string })[]>(
+      "SELECT status FROM Aktivitas WHERE idAktivitas = ? AND idPengguna = ? FOR UPDATE",
       [id, userId(res)],
     );
     if (!owned.length) {
       await connection.rollback();
       res.status(404).json({ success: false, message: "Aktivitas not found" });
       return;
+    }
+    if (isTerminalActivity(owned[0].status)) {
+      await connection.rollback(); res.status(409).json({ success: false, code: "ACTIVITY_TERMINAL", message: "Reopen the activity before creating a reminder" }); return;
+    }
+    if (!isFutureReminder(triggerAt, expiresAt)) {
+      await connection.rollback(); res.status(422).json({ success: false, message: "Reminder trigger must be in future and expiry must be later" }); return;
     }
     const [result] = await connection.execute<ResultSetHeader>(
       `INSERT INTO activity_reminders
@@ -166,13 +173,16 @@ export async function updateReminder(req: Request, res: Response): Promise<void>
     if (!(await lockScheduleOwner(connection, userId(res)))) {
       await connection.rollback(); res.status(401).json({ success: false, message: "Invalid account" }); return;
     }
-    const [rows] = await connection.execute<ReminderRow[]>(
-      `SELECT ${reminderColumns} FROM activity_reminders r
+    const [rows] = await connection.execute<(ReminderRow & { activityStatus: string })[]>(
+      `SELECT ${reminderColumns}, a.status AS activityStatus FROM activity_reminders r
        JOIN Aktivitas a ON a.idAktivitas = r.idAktivitas
        WHERE r.idReminder = ? AND a.idPengguna = ? FOR UPDATE`, [id, userId(res)]);
     const existing = rows[0];
     if (!existing) {
       await connection.rollback(); res.status(404).json({ success: false, message: "Reminder not found" }); return;
+    }
+    if (isTerminalActivity(existing.activityStatus)) {
+      await connection.rollback(); res.status(409).json({ success: false, code: "ACTIVITY_TERMINAL", message: "Reopen the activity before configuring a reminder" }); return;
     }
     if (existing.status !== "PENDING") {
       await connection.rollback(); res.status(409).json({ success: false, message: "Only PENDING reminders can be updated" }); return;

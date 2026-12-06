@@ -1,3 +1,4 @@
+import { isTerminalActivity } from "../services/activity-lifecycle.service.js";
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
@@ -66,6 +67,7 @@ export async function createSmartSuggestions(req: Request, res: Response): Promi
   );
   const target = targets[0];
   if (!target) { res.status(404).json({ success: false, message: "Activity not found" }); return; }
+  if (isTerminalActivity(target.status)) { res.status(409).json({ success: false, code: "ACTIVITY_TERMINAL", message: "Reopen the activity before requesting scheduling suggestions" }); return; }
   let durationMinutes = data.durationMinutes;
   if (durationMinutes === null && target.waktuMulai && target.waktuSelesai) {
     durationMinutes = (Date.parse(target.waktuSelesai) - Date.parse(target.waktuMulai)) / 60_000;
@@ -178,6 +180,9 @@ export async function confirmSmartSuggestion(req: Request, res: Response): Promi
     );
     if (!targets.length) {
       await connection.rollback(); res.status(404).json({ success: false, message: "Activity not found" }); return;
+    }
+    if (isTerminalActivity(targets[0].status)) {
+      await connection.rollback(); res.status(409).json({ success: false, code: "ACTIVITY_TERMINAL", message: "Reopen the activity before scheduling it" }); return;
     }
     if (snapshotFingerprint(targets[0]) !== row.originalFingerprint) {
       await connection.rollback(); res.status(409).json({ success: false, code: "ACTIVITY_CHANGED", message: "Activity changed since analysis; refresh suggestions" }); return;
