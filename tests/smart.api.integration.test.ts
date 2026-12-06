@@ -90,6 +90,14 @@ test("Smart Assistance suggests owned slots and confirms safely without duplicat
       "SELECT COUNT(*) AS count FROM aktivitas_history WHERE idAktivitas = ? AND eventType = 'UPDATED'", [target],
     );
     assert.equal(history[0]?.count, 1);
+    const [attribution] = await pool.execute<RowDataPacket[]>("SELECT eventType, actorSource, actorIdPengguna, actorReferenceId, requestId FROM aktivitas_history WHERE idAktivitas = ? ORDER BY idHistory", [target]);
+    assert.equal(attribution.length, 2);
+    assert.equal(attribution[0].actorSource, "UNKNOWN");
+    assert.equal(attribution[0].actorIdPengguna, null);
+    assert.equal(attribution[1].actorSource, "SMART_CONFIRM");
+    assert.equal(attribution[1].actorIdPengguna, a);
+    assert.equal(attribution[1].actorReferenceId, analysisId);
+    assert.match(attribution[1].requestId, /^[0-9a-f-]{36}$/);
     const priority = await call("GET", "/api/assistant/priorities?limit=10&offset=0", jwtA);
     assert.equal(priority.status, 200);
     const priorityRows = priority.json.data as unknown as Array<{ idAktivitas: number }>;

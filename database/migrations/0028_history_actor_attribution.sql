@@ -1,0 +1,6 @@
+ALTER TABLE aktivitas_history
+  ADD COLUMN actorIdPengguna INT UNSIGNED NULL,
+  ADD COLUMN actorSource VARCHAR(24) NOT NULL DEFAULT 'UNKNOWN',
+  ADD COLUMN requestId CHAR(36) NULL,
+  ADD COLUMN actorReferenceId CHAR(36) NULL,
+  ADD CONSTRAINT chk_history_actor_source CHECK (actorSource IN ('UNKNOWN','MANUAL','NLP_CONFIRM','SMART_CONFIRM'));

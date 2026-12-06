@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import pool from "../config/database.js";
 import { shiftActiveReminders, ScheduleConsistencyConflict } from "../services/schedule-consistency.service.js";
+import { historyCursor, attributeHistory } from "../services/history-actor.service.js";
 import {
   parsePriorityQuery, parseSmartConfirmation, parseSuggestionRequest, validSmartId,
 } from "../validators/smart.validators.js";
@@ -211,12 +212,13 @@ export async function confirmSmartSuggestion(req: Request, res: Response): Promi
       await connection.rollback();
       res.status(409).json({ success: false, code: error.code, message: error.message }); return;
     }
+    const cursor = await historyCursor(connection, idPengguna(res));
     await connection.execute<ResultSetHeader>(
       `UPDATE Aktivitas SET waktuMulai = ?, waktuSelesai = ?
        WHERE idAktivitas = ? AND idPengguna = ?`,
       [start, end, row.idAktivitas, idPengguna(res)],
     );
-    // Existing Activity update trigger records the modification in history.
+    await attributeHistory(connection, res, cursor, row.idAktivitas, "UPDATED", "SMART_CONFIRM", req.params.id as string);
     const result = { activityId: row.idAktivitas, startAt: slot.startAt, endAt: slot.endAt,
       remindersUpdated: shiftedReminders > 0, shiftedReminders, historyRecorded: true };
     await connection.execute<ResultSetHeader>(

@@ -9,6 +9,8 @@ import {
   parseNlpRequest, parseConfirmRequest, validInterpretationId,
 } from "../validators/nlp.validators.js";
 import { lockScheduleOwner } from "../services/schedule-consistency.service.js";
+import { historyCursor, attributeHistory } from "../services/history-actor.service.js";
+import { pointConflicts, suggestConflictOptions, type BusyActivity } from "../services/conversation-draft.service.js";
 
 type InterpretationRow = RowDataPacket & {
   idInterpretation: string;
@@ -20,6 +22,7 @@ type InterpretationRow = RowDataPacket & {
   timeZone: string;
   referenceAt: string;
   expiresAt: string;
+  supersededAt: string | null;
   confirmedHash: string | null;
   resultJson: unknown;
 };
@@ -51,13 +54,13 @@ const sha = (value: unknown): string => createHash("sha256").update(JSON.stringi
 const selectColumns = `idInterpretation, intent, state, structuredDraft, missingFields, issues, timeZone,
   DATE_FORMAT(referenceAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS referenceAt,
   DATE_FORMAT(expiresAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS expiresAt,
-  confirmedHash, resultJson`;
+  supersededAt, confirmedHash, resultJson`;
 const activityColumns = `idAktivitas, idKegiatan, namaAktivitas,
   DATE_FORMAT(waktuMulai, '%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,
   DATE_FORMAT(waktuSelesai, '%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,
   kategori, prioritas, lokasi, catatan, status`;
 
-  async function findConflictingActivities(
+export async function findConflictingActivities(
     idPengguna: number,
     waktuMulaiIso: string,
     connection?: PoolConnection,
@@ -81,7 +84,7 @@ const activityColumns = `idAktivitas, idKegiatan, namaAktivitas,
          AND (
            (waktuSelesai IS NOT NULL AND waktuMulai <= ? AND waktuSelesai > ?)
            OR
-           (waktuSelesai IS NULL AND waktuMulai = ?)
+           ((waktuSelesai IS NULL OR waktuSelesai <= waktuMulai) AND waktuMulai = ?)
          )${connection ? " FOR UPDATE" : ""}`,
       [idPengguna, targetSql, targetSql, targetSql],
     );
@@ -89,7 +92,7 @@ const activityColumns = `idAktivitas, idKegiatan, namaAktivitas,
   }
 
 function exposed(row: InterpretationRow): Record<string, unknown> {
-  const state = row.state !== "CONFIRMED" && Date.parse(row.expiresAt) <= Date.now() ? "EXPIRED" : row.state;
+  const state = row.supersededAt ? "SUPERSEDED" : row.state !== "CONFIRMED" && Date.parse(row.expiresAt) <= Date.now() ? "EXPIRED" : row.state;
   return {
     id: row.idInterpretation,
     intent: row.intent,
@@ -239,6 +242,11 @@ export async function confirmInterpretation(req: Request, res: Response): Promis
       res.json({ success: true, replayed: true, data: asJson<unknown>(row.resultJson as string) });
       return;
     }
+    if (row.supersededAt) {
+      await connection.rollback();
+      res.status(409).json({ success: false, code: "DRAFT_SUPERSEDED", message: "Draft was replaced; reload the conversation" });
+      return;
+    }
     if (Date.parse(row.expiresAt) <= Date.now()) {
       await connection.rollback();
       res.status(409).json({ success: false, code: "DRAFT_EXPIRED", message: "Interpretation expired; parse the command again" });
@@ -268,9 +276,9 @@ export async function confirmInterpretation(req: Request, res: Response): Promis
       res.status(422).json({ success: false, message: "Activity time must be in the future" });
       return;
     }
-    if (draft.reminderTriggerAt && (!draft.waktuMulai || Date.parse(draft.reminderTriggerAt) <= Date.now())) {
+    if (draft.reminderTriggerAt && (!draft.waktuMulai || Date.parse(draft.reminderTriggerAt) <= Date.now() || Date.parse(draft.reminderTriggerAt) > Date.parse(draft.waktuMulai))) {
       await connection.rollback();
-      res.status(422).json({ success: false, message: "Reminder requires scheduled activity and future trigger" });
+      res.status(422).json({ success: false, message: "Reminder requires scheduled activity and future trigger at or before start" });
       return;
     }
     if (draft.idKegiatan !== null) {
@@ -291,11 +299,13 @@ export async function confirmInterpretation(req: Request, res: Response): Promis
       res.status(409).json({ success: false, code: "SCHEDULE_CONFLICT", message: "Schedule conflict; choose another time and try again" });
       return;
     }
+    const cursor = await historyCursor(connection, owner(res));
     const [inserted] = await connection.execute<ResultSetHeader>(
       `INSERT INTO Aktivitas (idPengguna, idKegiatan, namaAktivitas, waktuMulai, catatan, status)
        VALUES (?, ?, ?, ?, ?, 'TO DO')`,
       [owner(res), draft.idKegiatan, draft.namaAktivitas, draft.waktuMulai ? toSql(draft.waktuMulai) : null, draft.catatan ?? null],
     );
+    await attributeHistory(connection, res, cursor, inserted.insertId, "CREATED", "NLP_CONFIRM", row.idInterpretation);
     let reminderId: number | null = null;
     if (draft.reminderTriggerAt) {
       const [r] = await connection.execute<ResultSetHeader>(
@@ -325,4 +335,22 @@ export async function confirmInterpretation(req: Request, res: Response): Promis
   } finally {
     connection.release();
   }
+}
+
+export async function readInterpretationConflicts(req: Request, res: Response): Promise<void> {
+  if (!validInterpretationId(req.params.id)) { res.status(422).json({success:false,message:"Invalid interpretation ID"});return; }
+  const row=await findOwned(req.params.id,owner(res));
+  if (!row) { res.status(404).json({success:false,message:"Interpretation not found"});return; }
+  const draft=asJson<Draft>(row.structuredDraft),now=Date.now();
+  if (row.supersededAt || row.state!=="READY" || Date.parse(row.expiresAt)<=now || !draft.waktuMulai || Date.parse(draft.waktuMulai)<=now) {
+    res.status(409).json({success:false,code:"DRAFT_NOT_SCHEDULABLE",message:"Requires an active future scheduled draft"});return;
+  }
+  const start=Date.parse(draft.waktuMulai),end=new Date(start+48*3600000);
+  if(!Number.isFinite(start)||!Number.isFinite(end.getTime())||end.getUTCFullYear()>9999){res.status(422).json({success:false,message:"Invalid schedule range"});return;}
+  const from=toSql(draft.waktuMulai),to=toSql(end.toISOString());
+  const [busy]=await pool.execute<(RowDataPacket&BusyActivity)[]>(`SELECT idAktivitas,namaAktivitas,
+    DATE_FORMAT(waktuMulai,'%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,DATE_FORMAT(waktuSelesai,'%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,status
+    FROM Aktivitas WHERE idPengguna=? AND status <> 'CANCELLED' AND waktuMulai<=? AND (waktuMulai>=? OR waktuSelesai>?) ORDER BY waktuMulai,idAktivitas LIMIT 1001`,[owner(res),to,from,from]);
+  if(busy.length>1000){res.status(409).json({success:false,code:"SCHEDULE_TOO_DENSE",message:"Choose a time manually"});return;}
+  res.json({success:true,data:{interpretationId:row.idInterpretation,conflicts:pointConflicts(busy,start),options:suggestConflictOptions(busy,draft.waktuMulai,draft.reminderTriggerAt,now),advisory:true}});
 }

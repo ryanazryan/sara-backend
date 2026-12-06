@@ -2305,6 +2305,236 @@
           ]
         }
       ]
+    },
+    {
+      "name": "11 · AI Conversations (manual)",
+      "description": "Run manually; initial message expects null; subsequent commands use current UUID. Revise before confirming. Delete conversation does not delete confirmed activity.",
+      "item": [
+        {
+          "name": "CreateConversation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/ai/conversations",
+            "description": "Create an owned conversation. See docs/AI_CONVERSATION_V1.md.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Meeting\",\n  \"timeZone\": \"Asia/Makassar\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code===201) pm.environment.set(\"conversationId\", pm.response.json().data.idConversation);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "ListConversations",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/ai/conversations",
+            "description": "List owned conversations. See docs/AI_CONVERSATION_V1.md."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "ReadConversation",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/ai/conversations/{{conversationId}}",
+            "description": "Read owned conversation with messages and live draft. See docs/AI_CONVERSATION_V1.md."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "AppendConversationMessage",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/ai/conversations/{{conversationId}}/messages",
+            "description": "Parse a complete activity command into a new immutable draft. See docs/AI_CONVERSATION_V1.md.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedInterpretationId\": null,\n  \"text\": \"Ingatkan saya meeting besok jam 8\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code===201) { const id=pm.response.json().data.activeInterpretationId; pm.environment.set(\"conversationDraftId\",id); pm.environment.set(\"nlpInterpretationId\",id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "ReviseConversation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/ai/conversations/{{conversationId}}/revise",
+            "description": "Revise active unconfirmed draft with explicit structured fields. See docs/AI_CONVERSATION_V1.md.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedInterpretationId\": \"{{conversationDraftId}}\",\n  \"overrides\": {\n    \"waktuMulai\": \"{{activityStartAt}}\",\n    \"reminderTriggerAt\": null,\n    \"catatan\": \"Bahas API\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code===201) { const id=pm.response.json().data.activeInterpretationId; pm.environment.set(\"conversationDraftId\",id); pm.environment.set(\"nlpInterpretationId\",id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "ReadInterpretationConflicts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/ai/interpretations/{{nlpInterpretationId}}/conflicts",
+            "description": "Check current owned conflicts and alternative starts. See docs/AI_CONVERSATION_V1.md."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "DeleteConversation",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/ai/conversations/{{conversationId}}",
+            "description": "Delete conversation messages and supersede its unconfirmed draft. See docs/AI_CONVERSATION_V1.md."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   ],
   "variable": [

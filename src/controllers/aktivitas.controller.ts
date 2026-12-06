@@ -5,6 +5,7 @@ import { lockScheduleOwner, shiftActiveReminders, ScheduleConsistencyConflict, u
 import { parseAktivitas, parseId, parsePagination } from "../validators/activity.validators.js";
 import { parseActivityCreate } from "../validators/activity-create.validators.js";
 import { isFutureReminder } from "../validators/reminder.validators.js";
+import { historyCursor, attributeHistory } from "../services/history-actor.service.js";
 
 type AktivitasRow = RowDataPacket & {
   idAktivitas: number;
@@ -136,6 +137,7 @@ export async function createAktivitas(req: Request, res: Response): Promise<void
         res.status(422).json({ success: false, message: "idKegiatan does not belong to current user" }); return;
       }
     }
+    const cursor = await historyCursor(connection, userId(res));
     const [inserted] = await connection.execute<ResultSetHeader>(
       `INSERT INTO Aktivitas
        (idPengguna, idKegiatan, namaAktivitas, waktuMulai, waktuSelesai,
@@ -145,6 +147,7 @@ export async function createAktivitas(req: Request, res: Response): Promise<void
         data.lokasi ?? null, data.catatan ?? null, data.status ?? "TO DO"],
     );
     insertedId = inserted.insertId;
+    await attributeHistory(connection, res, cursor, insertedId, "CREATED", "MANUAL");
     if (reminder) {
       // Recheck wall clock after obtaining the common schedule owner lock.
       if (!isFutureReminder(reminder.triggerAt, reminder.expiresAt)) {
@@ -209,9 +212,11 @@ export async function updateAktivitas(req: Request, res: Response): Promise<void
       res.status(409).json({ success: false, code: error.code, message: error.message }); return;
     }
     const clause = entries.map(([field]) => `\`${field}\` = ?`).join(", ");
+    const cursor = await historyCursor(connection, userId(res));
     await connection.execute(
       `UPDATE Aktivitas SET ${clause} WHERE idAktivitas = ? AND idPengguna = ?`,
       [...entries.map(([, value]) => value), id, userId(res)]);
+    await attributeHistory(connection, res, cursor, id, "UPDATED", "MANUAL");
     await connection.commit();
   } catch (error) { await connection.rollback(); throw error; }
   finally { connection.release(); }
@@ -228,9 +233,11 @@ export async function deleteAktivitas(req: Request, res: Response): Promise<void
     if (!(await lockScheduleOwner(connection, userId(res)))) {
       await connection.rollback(); res.status(401).json({ success: false, message: "Invalid account" }); return;
     }
+    const cursor = await historyCursor(connection, userId(res));
     const [result] = await connection.execute<ResultSetHeader>(
       "DELETE FROM Aktivitas WHERE idAktivitas = ? AND idPengguna = ?", [id, userId(res)]);
     affected = result.affectedRows;
+    if (affected) await attributeHistory(connection, res, cursor, id, "DELETED", "MANUAL");
     await connection.commit();
   } catch (error) { await connection.rollback(); throw error; }
   finally { connection.release(); }
