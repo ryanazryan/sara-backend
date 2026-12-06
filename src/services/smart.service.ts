@@ -1,3 +1,4 @@
+import { effectiveEnd } from "./schedule-conflict.service.js";
 import { createHash } from "node:crypto";
 
 export type Slot = { startAt: string; endAt: string };
@@ -32,13 +33,12 @@ export function snapshotFingerprint(target: TargetSnapshot): string {
   ])).digest("hex");
 }
 
-// An activity with only start time is conservatively treated as a 15-minute
-// block. Status is deliberately not interpreted: current status enum is open.
+// Callers filter terminal activities. Missing/nonpositive duration occupies 15 minutes.
 export function collectOccupied(items: ScheduledItem[], bufferMinutes: number): Array<[number, number]> {
   return items.flatMap((item) => {
     if (!item.waktuMulai) return [];
     const start = ms(item.waktuMulai);
-    const finish = item.waktuSelesai ? ms(item.waktuSelesai) : start + quarter;
+    const finish = effectiveEnd(start, item.waktuSelesai ? ms(item.waktuSelesai) : start);
     if (!Number.isFinite(start) || !Number.isFinite(finish) || finish <= start) return [];
     return [[start - bufferMinutes * minute, finish + bufferMinutes * minute] as [number, number]];
   }).sort((a, b) => a[0] - b[0] || a[1] - b[1]);

@@ -1,3 +1,4 @@
+import { busyEndSql, busyStatusSql, DEFAULT_ACTIVITY_MINUTES } from "../services/schedule-conflict.service.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
@@ -79,14 +80,10 @@ export async function findConflictingActivities(
               status
        FROM Aktivitas
        WHERE idPengguna = ?
-         AND status <> 'CANCELLED'
-         AND waktuMulai IS NOT NULL
-         AND (
-           (waktuSelesai IS NOT NULL AND waktuMulai <= ? AND waktuSelesai > ?)
-           OR
-           ((waktuSelesai IS NULL OR waktuSelesai <= waktuMulai) AND waktuMulai = ?)
-         )${connection ? " FOR UPDATE" : ""}`,
-      [idPengguna, targetSql, targetSql, targetSql],
+         AND ${busyStatusSql}
+         AND waktuMulai IS NOT NULL AND waktuMulai < DATE_ADD(?, INTERVAL 15 MINUTE)
+         AND (${busyEndSql}) > ?${connection ? " FOR UPDATE" : ""}`,
+      [idPengguna, targetSql, targetSql],
     );
     return rows;
   }
@@ -345,12 +342,12 @@ export async function readInterpretationConflicts(req: Request, res: Response): 
   if (row.supersededAt || row.state!=="READY" || Date.parse(row.expiresAt)<=now || !draft.waktuMulai || Date.parse(draft.waktuMulai)<=now) {
     res.status(409).json({success:false,code:"DRAFT_NOT_SCHEDULABLE",message:"Requires an active future scheduled draft"});return;
   }
-  const start=Date.parse(draft.waktuMulai),end=new Date(start+48*3600000);
+  const start=Date.parse(draft.waktuMulai),end=new Date(start+48*3600000+DEFAULT_ACTIVITY_MINUTES*60000);
   if(!Number.isFinite(start)||!Number.isFinite(end.getTime())||end.getUTCFullYear()>9999){res.status(422).json({success:false,message:"Invalid schedule range"});return;}
   const from=toSql(draft.waktuMulai),to=toSql(end.toISOString());
   const [busy]=await pool.execute<(RowDataPacket&BusyActivity)[]>(`SELECT idAktivitas,namaAktivitas,
     DATE_FORMAT(waktuMulai,'%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,DATE_FORMAT(waktuSelesai,'%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,status
-    FROM Aktivitas WHERE idPengguna=? AND status <> 'CANCELLED' AND waktuMulai<=? AND (waktuMulai>=? OR waktuSelesai>?) ORDER BY waktuMulai,idAktivitas LIMIT 1001`,[owner(res),to,from,from]);
+    FROM Aktivitas WHERE idPengguna=? AND ${busyStatusSql} AND waktuMulai<? AND (${busyEndSql})>? ORDER BY waktuMulai,idAktivitas LIMIT 1001`,[owner(res),to,from]);
   if(busy.length>1000){res.status(409).json({success:false,code:"SCHEDULE_TOO_DENSE",message:"Choose a time manually"});return;}
   res.json({success:true,data:{interpretationId:row.idInterpretation,conflicts:pointConflicts(busy,start),options:suggestConflictOptions(busy,draft.waktuMulai,draft.reminderTriggerAt,now),advisory:true}});
 }

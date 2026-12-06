@@ -1,3 +1,4 @@
+import { revokeDeviceBindings } from "./device-session.service.js";
 import { randomUUID } from "node:crypto";
 import type { RowDataPacket } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
@@ -72,6 +73,7 @@ export async function rotateRefreshToken(rawToken: string): Promise<{ kind: "ok"
     if (rows[0].consumed) {
       // COMMIT revocation even though the response is 401. All descendants and access tokens become invalid.
       await db.execute("UPDATE auth_sessions SET revokedAt = UTC_TIMESTAMP(6) WHERE idSession = ? AND idPengguna = ? AND revokedAt IS NULL", [match.idSession, match.idPengguna]);
+      await revokeDeviceBindings(db,match.idPengguna,match.idSession);
       return { kind: "reused" };
     }
     await db.execute("UPDATE auth_refresh_tokens SET consumedAt = UTC_TIMESTAMP(6) WHERE tokenHash = ? AND idSession = ?", [hash, match.idSession]);
@@ -92,6 +94,7 @@ export async function revokeSession(claims: SessionClaims, target: string): Prom
     const session = await lockSession(db, claims.userId, target);
     if (!session) return "missing";
     await db.execute("UPDATE auth_sessions SET revokedAt = COALESCE(revokedAt, UTC_TIMESTAMP(6)) WHERE idSession = ? AND idPengguna = ?", [target, claims.userId]);
+    await revokeDeviceBindings(db,claims.userId,target);
     return "ok";
   });
 }
@@ -100,6 +103,7 @@ export async function revokeAllSessions(claims: SessionClaims): Promise<boolean>
     if (!(await authorizeMutation(db, claims))) return false;
     await db.execute("UPDATE Pengguna SET authVersion = authVersion + 1 WHERE idPengguna = ?", [claims.userId]);
     await db.execute("UPDATE auth_sessions SET revokedAt = UTC_TIMESTAMP(6) WHERE idPengguna = ? AND revokedAt IS NULL", [claims.userId]);
+    await revokeDeviceBindings(db,claims.userId,null);
     return true;
   });
 }

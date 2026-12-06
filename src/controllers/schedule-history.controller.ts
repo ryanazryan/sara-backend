@@ -1,3 +1,4 @@
+import { busyEndSql, busyStatusSql } from "../services/schedule-conflict.service.js";
 import { activeReminderColumn, activityReadModel } from "../services/activity-lifecycle.service.js";
 import type { Request, Response } from "express";
 import type { RowDataPacket } from "mysql2";
@@ -78,8 +79,8 @@ export async function listScheduleConflicts(req: Request, res: Response): Promis
   const { start, end, excludeActivityId } = parsed.data;
   const [rows] = await pool.execute<ActivityRow[]>(
     `SELECT ${columns}, ${activeReminderColumn} FROM Aktivitas a
-     WHERE idPengguna = ? AND waktuMulai IS NOT NULL AND waktuSelesai IS NOT NULL
-       AND waktuMulai < ? AND waktuSelesai > ?
+     WHERE idPengguna = ? AND waktuMulai IS NOT NULL AND ${busyStatusSql}
+       AND waktuMulai < ? AND (${busyEndSql}) > ?
        AND (? IS NULL OR idAktivitas <> ?)
      ORDER BY waktuMulai ASC, idAktivitas ASC LIMIT 100`,
     [owner(res), end, start, excludeActivityId, excludeActivityId],

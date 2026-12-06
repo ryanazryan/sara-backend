@@ -33,6 +33,7 @@ const protectedRequests: ReadonlyArray<readonly [string, string]> = [
   ["GET", "/api/schedule"],
   ["GET", "/api/schedule/conflicts"],
   ["GET", "/api/history"],
+  ["GET", "/api/history/timeline"],
   ["GET", "/api/reminders"],
   ["GET", "/api/reminders/1"],
   ["PATCH", "/api/reminders/1"],
@@ -60,6 +61,7 @@ const protectedRequests: ReadonlyArray<readonly [string, string]> = [
   ["GET", "/api/assistant/suggestions/00000000-0000-4000-8000-000000000001"],
   ["POST", "/api/assistant/suggestions/00000000-0000-4000-8000-000000000001/confirm"],
   ["GET", "/api/assistant/priorities"],
+  ["POST", "/api/assistant/suggestions/00000000-0000-4000-8000-000000000001/dismiss"],
 ];
 
 test("all protected API route methods reject absent and invalid JWT before accessing data", async () => {

@@ -1,0 +1,14 @@
+# MVP final closure — BE-WC-44–47 and WC-22 HTML email
+
+## Contract changes
+- GET /api/history/timeline?limit=20&offset=0: combines activity audit and reminder inbox events. String composite IDs; ordered by occurredAt, source, numeric event ID. Reminder due is not FCM acceptance. Activity audit remains available after activity deletion; reminder events follow existing inbox cascade. Title from snapshot for audit; current activity name for reminder.
+- POST /api/assistant/suggestions/{id}/dismiss: body absent or {}; 204 idempotent. Applied -> 409; dismissed -> confirm 409 SUGGESTION_DISMISSED. Expired suggestions can be dismissed, without revival. Existing database state enum unchanged; dismissedAt controls exposed state.
+- Manual conflict, NLP draft preview/confirm/alternatives and Smart Assistance use 15-minute occupancy for absent/nonpositive duration, exclude DONE/CANCELLED, half-open intervals. Smart buffer remains additive. Calendar display semantics unchanged; manual CRUD still permits overlapping activities (advisory conflict check). NLP draft duration remains absent in payload; fallback is for conflict checks only. Legacy noncanonical statuses remain readable.
+- Devices POST/PATCH require current session JWT; register after each login, update permission/token for bound session, handle 409, call logout on server before clearing Keychain. Old bindings disabled by migration. No automatic takeover of live FCM token from another installation. Delete old binding before account switch. Revocation, refresh reuse, password change/reset clear associated token; expired session is gated at send and cleaned by worker. Generic push body avoids leaking activity title on lock screen; application should verify authenticated account and fetch owned content before rendering details. In-flight provider calls cannot be recalled. Delivery remains at-least-once.
+- OTP email: HTML plus existing text fallback. Domain setup requires verified Resend sender, API key and actual external delivery. No DNS/domain change included.
+
+## Migration / rollout
+0037 dismissal timestamp; 0038 session FK; 0039 disable legacy unbound devices. Stop API and worker, backup, apply migrations 0036–0039 if VPS still at PR #28, verify ledger, then rebuild/recreate services. Old devices must sign in and register again. Do not rollback old image against migrated DB without a recovery plan.
+
+## Acceptance (not completed by code alone)
+Confirm 67 methods, 39 migrations, full regression; verify API HTML inventory. Test real refresh single-flight, logout and account switching, notification on real phone, reminder cancellation, timeline pagination and UI binding. Verify actual Gemini and email OTP/reset using a real recipient and approved sender. No optional image/document/voice/multi-activity/2FA features included.

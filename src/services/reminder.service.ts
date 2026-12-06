@@ -25,6 +25,7 @@ export async function processDueReminders(batchSize = 100): Promise<{
     `UPDATE activity_reminders
      SET status = 'DUE', dueAt = UTC_TIMESTAMP(6), updatedAt = UTC_TIMESTAMP(6)
      WHERE status = 'PENDING' AND triggerAt <= UTC_TIMESTAMP(6)
+       AND EXISTS(SELECT 1 FROM Aktivitas a WHERE a.idAktivitas=activity_reminders.idAktivitas AND a.status NOT IN ('DONE','CANCELLED'))
        AND (expiresAt IS NULL OR expiresAt > UTC_TIMESTAMP(6))
      ORDER BY triggerAt ASC, idReminder ASC LIMIT ?`,
     [batchSize],

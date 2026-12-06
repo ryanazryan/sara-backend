@@ -1,3 +1,4 @@
+import { liveDeviceSession } from "./device-session.service.js";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import pool from "../config/database.js";
 import { type NotificationSender, NotificationSendError, notificationSenderFromEnv } from "./notification-provider.service.js";
@@ -28,7 +29,7 @@ export async function queueDueNotifications(): Promise<number> {
      WHERE r.status = 'DUE' AND r.dueAt IS NOT NULL AND a.status NOT IN ('DONE','CANCELLED')
        AND (r.expiresAt IS NULL OR r.expiresAt > UTC_TIMESTAMP(6))
        AND r.dueAt > DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 24 HOUR)
-       AND d.active = 1 AND d.notificationPermission = 'GRANTED'
+       AND (${liveDeviceSession}) AND d.active = 1 AND d.notificationPermission = 'GRANTED'
        AND d.fcmToken IS NOT NULL AND d.tokenHash IS NOT NULL`,
   );
   return result.affectedRows;
@@ -52,7 +53,7 @@ async function reclaimAndSkip(): Promise<number> {
        (r.status <> 'DUE' OR r.revision <> n.reminderRevision
         OR (r.expiresAt IS NOT NULL AND r.expiresAt <= UTC_TIMESTAMP(6))
         OR r.dueAt <= DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 24 HOUR)
-        OR d.active <> 1 OR d.notificationPermission <> 'GRANTED'
+        OR NOT(${liveDeviceSession}) OR d.active <> 1 OR d.notificationPermission <> 'GRANTED'
         OR d.fcmToken IS NULL OR d.tokenHash IS NULL)`,
   );
   return result.affectedRows;
@@ -96,6 +97,8 @@ async function claim(limit: number): Promise<DeliveryRow[]> {
 export async function dispatchNotifications(sender: NotificationSender = notificationSenderFromEnv(), batchSize = 50): Promise<DispatchReport> {
   if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 200) throw new Error("batchSize must be 1-200");
   const { due, expired } = await processDueReminders();
+  // Expired/revoked sessions cannot keep a token bound indefinitely.
+  await pool.execute(`UPDATE notification_devices d SET active=0,fcmToken=NULL,tokenHash=NULL,notificationPermission='UNKNOWN',updatedAt=UTC_TIMESTAMP(6) WHERE d.active=1 AND NOT(${liveDeviceSession})`);
   const queued = await queueDueNotifications();
   let skipped = await reclaimAndSkip();
   let accepted = 0, retried = 0, failed = 0;
@@ -110,9 +113,12 @@ export async function dispatchNotifications(sender: NotificationSender = notific
       skipped++;
       continue;
     }
+    // Recheck immediately before send; never hold a DB lock over an external provider call.
+    const [live]=await pool.execute<RowDataPacket[]>(`SELECT 1 FROM notification_deliveries n JOIN notification_devices d ON d.idDevice=n.idDevice JOIN activity_reminders r ON r.idReminder=n.idReminder JOIN Aktivitas a ON a.idAktivitas=r.idAktivitas WHERE n.idNotification=? AND n.status='SENDING' AND d.tokenHash=? AND d.active=1 AND d.notificationPermission='GRANTED' AND (${liveDeviceSession}) AND r.status='DUE' AND r.revision=n.reminderRevision AND (r.expiresAt IS NULL OR r.expiresAt>UTC_TIMESTAMP(6)) AND a.status NOT IN ('DONE','CANCELLED')`,[delivery.idNotification,delivery.tokenHash]);
+    if(!live.length){await pool.execute("UPDATE notification_deliveries SET status='SKIPPED',leaseUntil=NULL,updatedAt=UTC_TIMESTAMP(6) WHERE idNotification=? AND status='SENDING'",[delivery.idNotification]);skipped++;continue;}
     try {
       const providerMessageId = await sender({
-        token: delivery.fcmToken, title: "Pengingat SARA", body: delivery.namaAktivitas,
+        token: delivery.fcmToken, title: "Pengingat SARA", body: "Anda memiliki pengingat aktivitas. Buka SARA untuk melihat detail.",
         data: { reminderId: String(delivery.idReminder), aktivitasId: String(delivery.idAktivitas), notificationId: String(delivery.idNotification) },
       });
       await pool.execute(
