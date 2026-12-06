@@ -1,3 +1,4 @@
+import { activeReminderColumn, activityReadModel, canTransitionActivity, cancelActiveActivityReminders, isActivityStatus, isTerminalActivity } from "../services/activity-lifecycle.service.js";
 import type { Request, Response } from "express";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import pool from "../config/database.js";
@@ -20,6 +21,7 @@ type AktivitasRow = RowDataPacket & {
   lokasi: string | null;
   catatan: string | null;
   status: string;
+  hasReminder?: number | boolean;
 };
 
 type ExistsRow = RowDataPacket & {
@@ -45,15 +47,15 @@ function userId(res: Response): number {
 
 async function getOwned(id: number, owner: number): Promise<AktivitasRow | null> {
   const [rows] = await pool.execute<AktivitasRow[]>(
-    `SELECT ${columns}
-     FROM Aktivitas
+    `SELECT ${columns}, ${activeReminderColumn}
+     FROM Aktivitas a
      WHERE idAktivitas = ?
        AND idPengguna = ?
      LIMIT 1`,
     [id, owner],
   );
 
-  return rows[0] ?? null;
+  return rows[0] ? { ...rows[0], hasReminder: Boolean(rows[0].hasReminder) } : null;
 }
 
 
@@ -67,13 +69,13 @@ export async function listAktivitas(req: Request, res: Response): Promise<void> 
   const where = activityWhere(userId(res), parsed.data);
   const result = await readSnapshot(async (db) => {
     const [rows] = await db.execute<AktivitasRow[]>(
-      `SELECT ${columns} FROM Aktivitas a WHERE ${where.sql} ORDER BY ${activityOrders[sort]} LIMIT ? OFFSET ?`,
+      `SELECT ${columns}, ${activeReminderColumn} FROM Aktivitas a WHERE ${where.sql} ORDER BY ${activityOrders[sort]} LIMIT ? OFFSET ?`,
       [...where.params, limit, offset],
     );
     const [counts] = await db.execute<(RowDataPacket & { total: number | string })[]>(
       `SELECT COUNT(*) AS total FROM Aktivitas a WHERE ${where.sql}`, where.params,
     );
-    return { data: rows, pagination: { limit, offset, count: rows.length, total: Number(counts[0]?.total ?? 0) } };
+    return { data: rows.map(activityReadModel), pagination: { limit, offset, count: rows.length, total: Number(counts[0]?.total ?? 0) } };
   });
   res.json({ success: true, ...result });
 }
@@ -152,14 +154,14 @@ export async function createAktivitas(req: Request, res: Response): Promise<void
         expiresAt: reminder.expiresAt === null ? null : iso(reminder.expiresAt), status: "PENDING" };
     }
     const [created] = await connection.execute<AktivitasRow[]>(
-      `SELECT ${columns} FROM Aktivitas WHERE idAktivitas = ? AND idPengguna = ?`, [insertedId, userId(res)],
+      `SELECT ${columns}, ${activeReminderColumn} FROM Aktivitas a WHERE idAktivitas = ? AND idPengguna = ?`, [insertedId, userId(res)],
     );
     if (!created[0]) throw new Error("Created activity could not be read");
     createdActivity = created[0];
     await connection.commit();
   } catch (error) { await connection.rollback(); throw error; }
   finally { connection.release(); }
-  res.status(201).json({ success: true, data: createdActivity, ...(reminder === undefined ? {} : { reminder: createdReminder }) });
+  res.status(201).json({ success: true, data: activityReadModel(createdActivity), ...(reminder === undefined ? {} : { reminder: createdReminder }) });
 }
 
 export async function updateAktivitas(req: Request, res: Response): Promise<void> {
@@ -189,13 +191,18 @@ export async function updateAktivitas(req: Request, res: Response): Promise<void
         await connection.rollback(); res.status(422).json({ success: false, message: "idKegiatan does not belong to current user" }); return;
       }
     }
+    const nextStatus = parsed.data.status ?? existing.status;
+    if (parsed.data.status !== undefined && (!isActivityStatus(nextStatus) || !canTransitionActivity(existing.status, nextStatus))) {
+      await connection.rollback(); res.status(409).json({ success: false, code: "INVALID_STATUS_TRANSITION", message: "Reopen a terminal or legacy activity to TO DO first" }); return;
+    }
     const start = parsed.data.waktuMulai === undefined ? existing.waktuMulai : parsed.data.waktuMulai;
     const end = parsed.data.waktuSelesai === undefined ? existing.waktuSelesai : parsed.data.waktuSelesai;
     if (start && end && utcMs(end) < utcMs(start)) {
       await connection.rollback(); res.status(422).json({ success: false, message: "waktuSelesai must not be earlier than waktuMulai" }); return;
     }
     try {
-      await shiftActiveReminders(connection, id, existing.waktuMulai, start);
+      if (isTerminalActivity(nextStatus)) await cancelActiveActivityReminders(connection, id);
+      else await shiftActiveReminders(connection, id, existing.waktuMulai, start);
     } catch (error) {
       if (!(error instanceof ScheduleConsistencyConflict)) throw error;
       await connection.rollback();
