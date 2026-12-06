@@ -38,7 +38,7 @@ app.use((req, res, next) => {
 app.use(cors({
   origin(origin, callback) { callback(null, isCorsOriginAllowed(corsPolicy, origin)); },
   credentials: false,
-  methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   maxAge: 600,
 }));
 // Do not allocate or parse arbitrarily large attacker-controlled JSON bodies.

@@ -222,24 +222,4 @@ export async function verifyEmail(req: Request, res: Response): Promise<void> {
   }
 }
 
-export async function me(_req: Request, res: Response): Promise<void> {
-  const id = res.locals.authUserId as number;
-  const [rows] = await pool.execute<UserRow[]>(
-    "SELECT idPengguna, nama, email, password, emailVerifiedAt FROM Pengguna WHERE idPengguna = ? LIMIT 1",
-    [id],
-  );
-  const user = rows[0];
-  if (!user) {
-    res.status(404).json({ success: false, message: "User not found" });
-    return;
-  }
-  res.json({
-    success: true,
-    data: {
-      id: user.idPengguna,
-      name: user.nama,
-      email: user.email,
-      emailVerified: Boolean(user.emailVerifiedAt),
-    },
-  });
-}
+export { readProfile as me } from "./profile.controller.js";
