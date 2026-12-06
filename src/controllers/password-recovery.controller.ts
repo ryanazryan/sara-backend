@@ -1,3 +1,4 @@
+import { revokeDeviceBindings } from "../services/device-session.service.js";
 import type { Request, Response } from "express";
 import type { RowDataPacket } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
@@ -39,6 +40,7 @@ async function replacePassword(db: PoolConnection, user: User, newPassword: stri
   await db.execute("UPDATE Pengguna SET password = ?, authVersion = authVersion + 1, passwordChangedAt = UTC_TIMESTAMP(6) WHERE idPengguna = ?", [hash, user.idPengguna]);
   await db.execute("DELETE FROM password_reset_challenges WHERE idPengguna = ?", [user.idPengguna]);
   await db.execute("UPDATE auth_sessions SET revokedAt = UTC_TIMESTAMP(6) WHERE idPengguna = ? AND revokedAt IS NULL", [user.idPengguna]);
+  await revokeDeviceBindings(db,user.idPengguna,null);
 }
 
 // Dependency injection is for isolated HTTP tests, not a public OTP bypass.

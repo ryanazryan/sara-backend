@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import app from "../src/app.js";
 import pool from "../src/config/database.js";
-import { issueAccessToken } from "../src/services/auth.service.js";
+import { createSession } from "../src/services/session.service.js";
 import { dispatchNotifications } from "../src/services/notification.service.js";
 import { NotificationSendError, type NotificationSender } from "../src/services/notification-provider.service.js";
 
@@ -34,8 +34,10 @@ test("Notification HTTP API and dispatcher enforce ownership, dedupe, and invali
       return row.insertId;
     };
     userA = await createUser("a"); userB = await createUser("b");
-    const tokenA = await issueAccessToken(userA);
-    const tokenB = await issueAccessToken(userB);
+    const a=await createSession(userA,0,{deviceName:"test",platform:"android"});
+    const b=await createSession(userB,0,{deviceName:"test",platform:"android"});
+    if(a.kind!=="ok"||b.kind!=="ok")throw Error("Session creation failed");
+    const tokenA=a.data.token,tokenB=b.data.token;
     const call = async (method: string, path: string, token?: string, body?: unknown) => {
       const response = await fetch(`${base}${path}`, { method,
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },

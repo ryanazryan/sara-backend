@@ -2698,6 +2698,41 @@
           ]
         }
       ]
+    },
+    {
+      "name": "12 · MVP closure (manual)",
+      "item": [
+        {
+          "name": "Unified history timeline",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/history/timeline?limit=20&offset=0",
+            "description": "Authenticated owner-only timeline."
+          },
+          "response": []
+        },
+        {
+          "name": "Dismiss scheduling suggestion",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/assistant/suggestions/{{suggestionId}}/dismiss",
+            "description": "Requires a non-applied suggestion ID; no body; 204 idempotent."
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "variable": [
@@ -2715,6 +2750,10 @@
       "key": "newPassword",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "suggestionId",
+      "value": ""
     }
   ]
 }

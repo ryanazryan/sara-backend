@@ -1,3 +1,4 @@
+import { busyEndSql, busyStatusSql } from "../services/schedule-conflict.service.js";
 import { isTerminalActivity } from "../services/activity-lifecycle.service.js";
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
@@ -20,6 +21,7 @@ type SmartRow = RowDataPacket & {
   idSuggestion: string;
   idAktivitas: number;
   state: "READY" | "NO_SLOTS" | "APPLIED";
+  dismissedAt: string | null;
   originalFingerprint: string;
   optionsJson: Slot[] | string;
   contextJson: Record<string, unknown> | string;
@@ -40,7 +42,7 @@ const busyColumns = `idAktivitas, namaAktivitas,
   DATE_FORMAT(waktuMulai, '%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,
   DATE_FORMAT(waktuSelesai, '%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai`;
 const suggestionColumns = `idSuggestion, idAktivitas, state, originalFingerprint,
-  optionsJson, contextJson, selectedIndex, resultJson,
+  optionsJson, contextJson, selectedIndex, resultJson, dismissedAt,
   DATE_FORMAT(expiresAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS expiresAt,
   DATE_FORMAT(createdAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS createdAt`;
 
@@ -48,7 +50,7 @@ function expose(row: SmartRow): Record<string, unknown> {
   return {
     id: row.idSuggestion,
     activityId: row.idAktivitas,
-    state: row.state !== "APPLIED" && Date.parse(row.expiresAt) <= Date.now() ? "EXPIRED" : row.state,
+    state: row.dismissedAt ? "DISMISSED" : row.state !== "APPLIED" && Date.parse(row.expiresAt) <= Date.now() ? "EXPIRED" : row.state,
     availableSlots: json<Slot[]>(row.optionsJson),
     ...json<Record<string, unknown>>(row.contextJson),
     expiresAt: row.expiresAt,
@@ -81,9 +83,9 @@ export async function createSmartSuggestions(req: Request, res: Response): Promi
   }
   const [busy] = await pool.execute<BusyRow[]>(
     `SELECT ${busyColumns} FROM Aktivitas WHERE idPengguna = ? AND idAktivitas <> ?
-     AND waktuMulai IS NOT NULL
+     AND waktuMulai IS NOT NULL AND ${busyStatusSql}
      AND waktuMulai < DATE_ADD(?, INTERVAL ? MINUTE)
-     AND COALESCE(waktuSelesai, DATE_ADD(waktuMulai, INTERVAL 15 MINUTE)) > DATE_SUB(?, INTERVAL ? MINUTE)
+     AND (${busyEndSql}) > DATE_SUB(?, INTERVAL ? MINUTE)
      ORDER BY waktuMulai ASC, idAktivitas ASC LIMIT 501`,
     [idPengguna(res), data.activityId, data.windowEnd, data.bufferMinutes, data.windowStart, data.bufferMinutes],
   );
@@ -162,6 +164,7 @@ export async function confirmSmartSuggestion(req: Request, res: Response): Promi
       }
       res.json({ success: true, replayed: true, data: row.resultJson ? json(row.resultJson) : null }); return;
     }
+    if (row.dismissedAt) { await connection.rollback(); res.status(409).json({success:false,code:"SUGGESTION_DISMISSED",message:"Suggestion was dismissed"}); return; }
     if (Date.parse(row.expiresAt) <= Date.now()) {
       await connection.rollback(); res.status(409).json({ success: false, code: "SUGGESTION_EXPIRED", message: "Suggestion expired; request a new analysis" }); return;
     }
@@ -200,9 +203,9 @@ export async function confirmSmartSuggestion(req: Request, res: Response): Promi
     const end = isoToSql(slot.endAt);
     const [conflicts] = await connection.execute<CountRow[]>(
       `SELECT 1 AS found FROM Aktivitas WHERE idPengguna = ? AND idAktivitas <> ?
-       AND waktuMulai IS NOT NULL
+       AND waktuMulai IS NOT NULL AND ${busyStatusSql}
        AND waktuMulai < DATE_ADD(?, INTERVAL ? MINUTE)
-       AND COALESCE(waktuSelesai, DATE_ADD(waktuMulai, INTERVAL 15 MINUTE)) > DATE_SUB(?, INTERVAL ? MINUTE)
+       AND (${busyEndSql}) > DATE_SUB(?, INTERVAL ? MINUTE)
        LIMIT 1 FOR UPDATE`,
       [idPengguna(res), row.idAktivitas, end, gap, start, gap],
     );
@@ -258,4 +261,22 @@ export async function listActivityPriorities(req: Request, res: Response): Promi
   res.json({ success: true, data: ranked.slice(offset, offset + limit),
     pagination: { limit, offset, count: ranked.slice(offset, offset + limit).length },
     methodology: "Heuristic: explicit priority text + scheduled start proximity; no auto-mutation or AI model" });
+}
+
+export async function dismissSmartSuggestion(req: Request, res: Response): Promise<void> {
+  if (!validSmartId(req.params.id) || (req.body !== undefined && (req.body === null || typeof req.body !== "object" || Array.isArray(req.body) || Object.keys(req.body).length))) {
+    res.status(422).json({success:false,message:"Invalid suggestion ID or nonempty body"}); return;
+  }
+  const db=await pool.getConnection();
+  try {
+    await db.beginTransaction();
+    const [users]=await db.execute<CountRow[]>("SELECT 1 AS found FROM Pengguna WHERE idPengguna=? FOR UPDATE",[idPengguna(res)]);
+    if(!users.length){await db.rollback();res.status(401).json({success:false,message:"Invalid account"});return;}
+    const [rows]=await db.execute<SmartRow[]>(`SELECT ${suggestionColumns} FROM smart_assistance_suggestions WHERE idSuggestion=? AND idPengguna=? FOR UPDATE`,[req.params.id,idPengguna(res)]);
+    const row=rows[0];
+    if(!row){await db.rollback();res.status(404).json({success:false,message:"Suggestion not found"});return;}
+    if(row.state==="APPLIED"){await db.rollback();res.status(409).json({success:false,code:"ALREADY_APPLIED",message:"Suggestion already applied"});return;}
+    await db.execute("UPDATE smart_assistance_suggestions SET dismissedAt=COALESCE(dismissedAt,UTC_TIMESTAMP(6)) WHERE idSuggestion=? AND idPengguna=?",[req.params.id,idPengguna(res)]);
+    await db.commit();res.status(204).end();
+  }catch(error){await db.rollback();throw error;}finally{db.release();}
 }

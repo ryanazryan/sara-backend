@@ -1,3 +1,4 @@
+import { overlaps, isBusyStatus } from "./schedule-conflict.service.js";
 import type { ConfirmOverrides } from "../validators/nlp.validators.js";
 import type { Draft } from "./nlp.service.js";
 export type ConversationDraft = Omit<Draft,"idKegiatan"> & { idKegiatan: number | null };
@@ -21,12 +22,12 @@ export function reviseDraft(original: ConversationDraft, missingFields: string[]
 export type BusyActivity = { idAktivitas: number; namaAktivitas: string; waktuMulai: string; waktuSelesai: string | null; status: string };
 export function pointConflicts(rows: BusyActivity[], instant: number): BusyActivity[] {
   return rows.filter(row => {
-    if (row.status === "CANCELLED") return false;
+    if (!isBusyStatus(row.status)) return false;
     const start = Date.parse(row.waktuMulai), end = row.waktuSelesai === null ? start : Date.parse(row.waktuSelesai);
-    return end > start ? start <= instant && instant < end : start === instant;
+    return overlaps(instant, instant, start, end);
   });
 }
-// Point-in-time NLP drafts do not have a duration. Alternatives are advisory.
+// Drafts without a duration reserve the default occupancy for conflict checks. Alternatives are advisory.
 export function suggestConflictOptions(rows: BusyActivity[], start: string, reminder: string | null, now = Date.now()) {
   const at = Date.parse(start), offset = reminder === null ? null : at - Date.parse(reminder);
   if (!Number.isFinite(at) || (offset !== null && (!Number.isFinite(offset) || offset < 0))) return [];

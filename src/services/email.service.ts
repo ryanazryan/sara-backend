@@ -1,3 +1,4 @@
+import { renderOtpEmail } from "./otp-email-template.service.js";
 import { Resend } from "resend";
 
 async function sendOtpEmail(to: string, code: string, purpose: "VERIFY_EMAIL" | "RESET_PASSWORD"): Promise<void> {
@@ -10,6 +11,7 @@ async function sendOtpEmail(to: string, code: string, purpose: "VERIFY_EMAIL" | 
     from: sender,
     to,
     subject: purpose === "VERIFY_EMAIL" ? "Verifikasi email SARA" : "Reset password SARA",
+    html: renderOtpEmail(code,purpose),
     text: purpose === "VERIFY_EMAIL"
       ? `Kode verifikasi SARA Anda: ${code}\nKode berlaku 5 menit.\nAbaikan jika Anda tidak membuat akun SARA.`
       : `Kode reset password SARA Anda: ${code}\nKode berlaku 5 menit. Jangan bagikan kode ini.\nAbaikan jika Anda tidak meminta reset password.`,
