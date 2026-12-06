@@ -123,7 +123,7 @@
     },
     {
       "name": "01 · Authentication",
-      "description": "Alur: register → kode OTP dari email → verify → login (otomatis menyimpan accessToken) → me. Tidak ada endpoint logout/refresh.",
+      "description": "Alur: register → kode OTP dari email → verify → login (otomatis menyimpan accessToken) → me. Tidak ada endpoint logout/refresh. Recovery: forgot-password → verify-reset-otp → reset-password. Change-password is authenticated. Password reset/change invalidates existing JWTs.",
       "item": [
         {
           "name": "Register",
@@ -345,6 +345,190 @@
                   "  const r = pm.response.json();",
                   "  pm.expect(r).to.have.property(\"success\", true);",
                   "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Request or resend password recovery OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/forgot-password",
+            "description": "Generic 200 for unknown or ineligible accounts, cooldown and delivery failure. OTP expires in five minutes; resend cooldown is 60 seconds. Existing verified reset tokens remain valid.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r=pm.response.json();",
+                  "pm.test(\"Success response\", () => pm.expect(r.success).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify recovery OTP and issue one-use reset token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/verify-reset-otp",
+            "description": "Consumes OTP on success and returns a ten-minute reset token bound to the account. Five failed attempts allowed per code.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"code\": \"{{resetOtpCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r=pm.response.json();",
+                  "pm.test(\"Success response\", () => pm.expect(r.success).to.eql(true));",
+                  "if (r.success && r.data && r.data.resetToken) pm.environment.set(\"resetToken\", r.data.resetToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reset password using verified recovery token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/reset-password",
+            "description": "Consumes the token atomically and revokes all previously issued access tokens. User must log in again.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"resetToken\": \"{{resetToken}}\",\n  \"newPassword\": \"{{newPassword}}\",\n  \"confirmPassword\": \"{{newPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r=pm.response.json();",
+                  "pm.test(\"Success response\", () => pm.expect(r.success).to.eql(true));",
+                  "if (r.success) { pm.environment.unset(\"accessToken\"); pm.environment.unset(\"resetToken\"); pm.environment.unset(\"resetOtpCode\"); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Change password for authenticated account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/change-password",
+            "description": "Requires current password and valid JWT. Revokes all previous access tokens including the caller. User must log in again.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPassword\": \"{{password}}\",\n  \"newPassword\": \"{{newPassword}}\",\n  \"confirmPassword\": \"{{newPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r=pm.response.json();",
+                  "pm.test(\"Success response\", () => pm.expect(r.success).to.eql(true));",
+                  "if (r.success) { pm.environment.unset(\"accessToken\"); pm.environment.unset(\"resetToken\"); pm.environment.unset(\"resetOtpCode\"); }"
                 ]
               }
             }
@@ -1824,5 +2008,21 @@
       ]
     }
   ],
-  "variable": []
+  "variable": [
+    {
+      "key": "resetOtpCode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "resetToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "newPassword",
+      "value": "",
+      "type": "string"
+    }
+  ]
 }

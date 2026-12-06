@@ -189,6 +189,107 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/EmailOnly'
+  /api/auth/forgot-password:
+    post:
+      tags:
+      - Authentication
+      summary: Request or resend password recovery OTP
+      description: Generic 200 for unknown or ineligible accounts, cooldown and delivery failure. OTP expires in five minutes; resend cooldown is 60 seconds. Existing verified reset tokens remain valid.
+      operationId: postApiAuthForgotPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailOnly'
+      responses:
+        '200':
+          description: Generic accepted response
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          description: Request or OTP attempt limit exceeded
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/auth/verify-reset-otp:
+    post:
+      tags:
+      - Authentication
+      summary: Verify recovery OTP and issue one-use reset token
+      description: Consumes OTP on success and returns a ten-minute reset token bound to the account. Five failed attempts allowed per code.
+      operationId: postApiAuthVerifyResetOtp
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OtpVerify'
+      responses:
+        '200':
+          description: Reset token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResetOtpVerified'
+        '400':
+          description: Invalid or expired recovery proof
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          description: Request or OTP attempt limit exceeded
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/auth/reset-password:
+    post:
+      tags:
+      - Authentication
+      summary: Reset password using verified recovery token
+      description: Consumes the token atomically and revokes all previously issued access tokens. User must log in again.
+      operationId: postApiAuthResetPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      responses:
+        '200':
+          description: Password reset
+        '400':
+          description: Invalid or expired recovery proof
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          description: Request or OTP attempt limit exceeded
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/auth/change-password:
+    post:
+      tags:
+      - Authentication
+      summary: Change password for authenticated account
+      description: Requires current password and valid JWT. Revokes all previous access tokens including the caller. User must log in again.
+      operationId: postApiAuthChangePassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChangeRequest'
+      responses:
+        '200':
+          description: Password changed
+        '401':
+          description: Invalid access token or current password
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          description: Request or OTP attempt limit exceeded
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/auth/me:
     get:
       tags:
@@ -1266,13 +1367,68 @@ components:
       description: Module-specific patch body. See docs/api and Postman examples; this is a structural OpenAPI
         contract, not the complete field-level schema.
       additionalProperties: true
+    PasswordResetRequest:
+      type: object
+      additionalProperties: false
+      required: [email, resetToken, newPassword, confirmPassword]
+      properties:
+        email:
+          type: string
+          format: email
+        resetToken:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        newPassword:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+        confirmPassword:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+    PasswordChangeRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword, confirmPassword]
+      properties:
+        currentPassword:
+          type: string
+          format: password
+        newPassword:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+        confirmPassword:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+    ResetOtpVerified:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          type: object
+          required: [resetToken, expiresIn]
+          properties:
+            resetToken:
+              type: string
+              pattern: '^[0-9a-f]{64}$'
+            expiresIn:
+              type: integer
+              enum: [600]
     AuthRegister:
       type: object
       required:
       - fullName
       - email
       - password
-      - confirmPassword
       properties:
         fullName:
           type: string
