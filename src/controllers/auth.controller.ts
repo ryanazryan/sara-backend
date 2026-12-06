@@ -5,12 +5,13 @@ import { devOtpForEmail } from "../config/dev-otp.js";
 import {
   createOtp,
   hashPassword,
-  issueAccessToken,
   otpDigest,
   otpMatches,
   verifyPassword,
 } from "../services/auth.service.js";
 import { sendVerificationCode } from "../services/email.service.js";
+import { createSession } from "../services/session.service.js";
+import { parseDeviceMetadata } from "../validators/session.validators.js";
 import {
   parseEmailOnly,
   parseLogin,
@@ -111,6 +112,8 @@ export async function login(req: Request, res: Response): Promise<void> {
     res.status(422).json({ success: false, message: parsed.message });
     return;
   }
+  const metadata = parseDeviceMetadata(req.body);
+  if (!metadata.ok) { res.status(422).json({ success: false, message: metadata.message }); return; }
   const user = await findUser(parsed.data.email);
   if (!user || !(await verifyPassword(parsed.data.password, user.password))) {
     res.status(401).json({ success: false, message: "Invalid email or password" });
@@ -122,10 +125,14 @@ export async function login(req: Request, res: Response): Promise<void> {
       .json({ success: false, message: "Email not verified", code: "EMAIL_NOT_VERIFIED" });
     return;
   }
-  const token = await issueAccessToken(user.idPengguna, user.authVersion);
+  const result = await createSession(user.idPengguna, user.authVersion, metadata.data);
+  if (result.kind !== "ok") {
+    if (result.kind === "limit") { res.status(409).json({ success: false, code: "SESSION_LIMIT", message: "Active session limit reached; revoke another session" }); return; }
+    res.status(401).json({ success: false, message: "Invalid email or password" }); return;
+  }
   res.json({
     success: true,
-    data: { token, user: { id: user.idPengguna, name: user.nama, email: user.email } },
+    data: { ...result.data, user: { id: user.idPengguna, name: user.nama, email: user.email } },
   });
 }
 

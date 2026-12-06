@@ -123,7 +123,7 @@
     },
     {
       "name": "01 · Authentication",
-      "description": "Alur: register → kode OTP dari email → verify → login (otomatis menyimpan accessToken) → me. Tidak ada endpoint logout/refresh. Recovery: forgot-password → verify-reset-otp → reset-password. Change-password is authenticated. Password reset/change invalidates existing JWTs.",
+      "description": "Register, verify email, login, then use the session and rotating refresh token. Do not retry a spent refresh token.",
       "item": [
         {
           "name": "Register",
@@ -286,13 +286,13 @@
               }
             ],
             "url": "{{baseUrl}}/auth/login",
-            "description": "HTTP 200 menyimpan data.token ke accessToken dan data.user.id ke userId pada environment terpilih. 403 EMAIL_NOT_VERIFIED sebelum OTP.",
+            "description": "HTTP 200: store data.token, refreshToken, sessionId and user ID. Login now issues a 15-minute access token with a 30-day session; use single-flight refresh.",
             "auth": {
               "type": "noauth"
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"deviceName\": \"Postman\",\n  \"platform\": \"other\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -313,6 +313,10 @@
                   "if (json.success && json.data && json.data.token) {",
                   "  pm.environment.set(\"accessToken\", json.data.token);",
                   "  pm.environment.set(\"userId\", String(json.data.user.id));",
+                  "}",
+                  "if (pm.response.code === 200 && json.data) {",
+                  "  pm.environment.set(\"refreshToken\", json.data.refreshToken);",
+                  "  pm.environment.set(\"sessionId\", json.data.sessionId);",
                   "}"
                 ]
               }
@@ -656,6 +660,174 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh session · rotate credentials",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/refresh",
+            "description": "Rotates the refresh token. Never reuse the previous token. Single-flight only.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const d = pm.response.json().data;",
+                  "  pm.environment.set(\"accessToken\", d.token);",
+                  "  pm.environment.set(\"refreshToken\", d.refreshToken);",
+                  "  pm.environment.set(\"sessionId\", d.sessionId);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List active sessions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sessions",
+            "description": "Returns active owned sessions only. Set targetSessionId manually to revoke one."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Revoke selected session",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/sessions/{{targetSessionId}}",
+            "description": "Set targetSessionId from the owned session list. Do not select the current session unless intended."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout current session",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/logout",
+            "description": "Destructive: revokes this session. Login again before further authenticated requests."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status 204\", () => pm.response.to.have.status(204));",
+                  "if (pm.response.code === 204) {",
+                  "  pm.environment.unset(\"accessToken\");",
+                  "  pm.environment.unset(\"refreshToken\");",
+                  "  pm.environment.unset(\"sessionId\");",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout all sessions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/logout-all",
+            "description": "Destructive: revokes all sessions and legacy JWTs for this account. Login again before further requests."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status 204\", () => pm.response.to.have.status(204));",
+                  "if (pm.response.code === 204) {",
+                  "  pm.environment.unset(\"accessToken\");",
+                  "  pm.environment.unset(\"refreshToken\");",
+                  "  pm.environment.unset(\"sessionId\");",
+                  "}"
                 ]
               }
             }

@@ -34,7 +34,7 @@ test("strict recovery request validation and password confirmation", () => {
 test("access claims carry auth version while legacy helper returns ID", async () => {
   process.env.JWT_SECRET ??= "test-only-secret-0123456789-abcdefghijklmnopqrstuvwxyz";
   const token = await issueAccessToken(42, 3);
-  assert.deepEqual(await verifyAccessClaims(token), { userId: 42, authVersion: 3 });
+  assert.deepEqual(await verifyAccessClaims(token), { userId: 42, authVersion: 3, sessionId: null });
   assert.equal(await verifyAccessToken(token), 42);
   await assert.rejects(issueAccessToken(42, -1), /Invalid auth version/);
 });
