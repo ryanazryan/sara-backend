@@ -56,11 +56,12 @@ export function otpMatches(idPengguna: number, code: string, stored: string): bo
   );
 }
 
-export async function issueAccessToken(idPengguna: number): Promise<string> {
+export async function issueAccessToken(idPengguna: number, authVersion = 0): Promise<string> {
   if (!Number.isSafeInteger(idPengguna) || idPengguna < 1 || idPengguna > MAX_USER_ID) {
     throw new Error("Invalid user ID for access token");
   }
-  return new SignJWT({})
+  if (!Number.isSafeInteger(authVersion) || authVersion < 0 || authVersion > MAX_USER_ID) throw new Error("Invalid auth version");
+  return new SignJWT({ authVersion })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setSubject(String(idPengguna))
     .setIssuedAt()
@@ -68,7 +69,7 @@ export async function issueAccessToken(idPengguna: number): Promise<string> {
     .sign(secretBytes("JWT_SECRET"));
 }
 
-export async function verifyAccessToken(token: string): Promise<number | null> {
+export async function verifyAccessClaims(token: string): Promise<{ userId: number; authVersion: number } | null> {
   try {
     const { payload, protectedHeader } = await jwtVerify(token, secretBytes("JWT_SECRET"), {
       algorithms: ["HS256"],
@@ -81,8 +82,15 @@ export async function verifyAccessToken(token: string): Promise<number | null> {
     if (payload.iat > now + 60 || payload.exp <= payload.iat ||
         payload.exp - payload.iat > MAX_JWT_LIFETIME_SECONDS + 60) return null;
     const id = Number(payload.sub);
-    return Number.isSafeInteger(id) && id >= 1 && id <= MAX_USER_ID ? id : null;
+    const version = payload.authVersion === undefined ? 0 : payload.authVersion;
+    if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0 || version > MAX_USER_ID) return null;
+    return Number.isSafeInteger(id) && id >= 1 && id <= MAX_USER_ID ? { userId: id, authVersion: version } : null;
   } catch {
     return null;
   }
+}
+
+// Preserve the existing helper contract for callers that only inspect signed claims.
+export async function verifyAccessToken(token: string): Promise<number | null> {
+  return (await verifyAccessClaims(token))?.userId ?? null;
 }

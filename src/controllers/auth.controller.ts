@@ -24,6 +24,7 @@ type UserRow = RowDataPacket & {
   email: string;
   password: string;
   emailVerifiedAt: Date | null;
+  authVersion: number;
 };
 
 type OtpRow = RowDataPacket & {
@@ -36,7 +37,7 @@ type ExistsRow = RowDataPacket & { existsRecently: number };
 
 async function findUser(email: string): Promise<UserRow | null> {
   const [rows] = await pool.execute<UserRow[]>(
-    "SELECT idPengguna, nama, email, password, emailVerifiedAt FROM Pengguna WHERE email = ? LIMIT 1",
+    "SELECT idPengguna, nama, email, password, emailVerifiedAt, authVersion FROM Pengguna WHERE email = ? LIMIT 1",
     [email],
   );
   return rows[0] ?? null;
@@ -121,7 +122,7 @@ export async function login(req: Request, res: Response): Promise<void> {
       .json({ success: false, message: "Email not verified", code: "EMAIL_NOT_VERIFIED" });
     return;
   }
-  const token = await issueAccessToken(user.idPengguna);
+  const token = await issueAccessToken(user.idPengguna, user.authVersion);
   res.json({
     success: true,
     data: { token, user: { id: user.idPengguna, name: user.nama, email: user.email } },
