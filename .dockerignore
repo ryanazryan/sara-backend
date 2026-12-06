@@ -16,6 +16,11 @@ tests
 scripts
 postman
 docs
+!docs/
+docs/*
+!docs/api/
+docs/api/*
+!docs/api/SARA_OpenAPI_v1.yaml
 README.md
 **/.DS_Store
 **/Thumbs.db
