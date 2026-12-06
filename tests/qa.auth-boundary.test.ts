@@ -7,6 +7,10 @@ import app from "../src/app.js";
 // separate qa:contract check enforces route inventory coverage.
 const protectedRequests: ReadonlyArray<readonly [string, string]> = [
   ["GET", "/api/auth/me"],
+  ["PATCH", "/api/auth/me"],
+  ["PUT", "/api/auth/me/photo"],
+  ["GET", "/api/auth/me/photo"],
+  ["DELETE", "/api/auth/me/photo"],
   ["POST", "/api/auth/change-password"],
   ["GET", "/api/kegiatan"],
   ["POST", "/api/kegiatan"],

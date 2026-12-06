@@ -298,7 +298,11 @@ paths:
       operationId: getApiAuthMe
       responses:
         '200':
-          $ref: '#/components/responses/OK'
+          description: Own profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -311,6 +315,96 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+    patch:
+      tags: [Authentication]
+      summary: Update own profile name or unverified phone number
+      operationId: patchApiAuthMe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfilePatch'
+      responses:
+        '200':
+          description: Updated own profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          description: Profile write rate limit exceeded
+  /api/auth/me/photo:
+    put:
+      tags: [Authentication]
+      summary: Upload or replace own profile photo
+      operationId: putApiAuthMePhoto
+      description: Raw JPEG or PNG bytes, at most 2097152 bytes and 4096 pixels per dimension. Not multipart or base64. No full decode or metadata stripping.
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Updated own profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          description: Photo is too large
+        '415':
+          description: Unsupported media type or encoding
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          description: Profile write rate limit exceeded
+    get:
+      tags: [Authentication]
+      summary: Read own private profile photo
+      operationId: getApiAuthMePhoto
+      responses:
+        '200':
+          description: Photo bytes; private, no-store
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Authentication]
+      summary: Remove own profile photo, idempotently
+      operationId: deleteApiAuthMePhoto
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          description: Profile write rate limit exceeded
   /api/kegiatan:
     get:
       tags:
@@ -1363,6 +1457,51 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    ProfilePatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 100
+        phoneNumber:
+          type: string
+          nullable: true
+          pattern: '^\+[1-9][0-9]{6,14}$'
+          description: International contact number; not verified or used for login. Null clears it.
+    ProfileEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          type: object
+          required: [id, name, email, emailVerified, phoneNumber, photoPath, photoUpdatedAt]
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+            email:
+              type: string
+              format: email
+            emailVerified:
+              type: boolean
+            phoneNumber:
+              type: string
+              nullable: true
+            photoPath:
+              type: string
+              nullable: true
+              description: Server-origin relative path /api/auth/me/photo; requires Bearer JWT.
+            photoUpdatedAt:
+              type: string
+              format: date-time
+              nullable: true
     FlexibleObject:
       type: object
       description: Module-specific patch body. See docs/api and Postman examples; this is a structural OpenAPI
