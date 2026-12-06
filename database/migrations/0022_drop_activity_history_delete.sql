@@ -1,0 +1,1 @@
+DROP TRIGGER trg_aktivitas_hist_delete;

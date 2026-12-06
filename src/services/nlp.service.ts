@@ -1,6 +1,7 @@
 // Deterministic parser plus optional Gemini extraction. All external output
 // is untrusted and must be validated before creating a preview.
 export type Draft = {
+  catatan?: string | null;
   namaAktivitas: string;
   waktuMulai: string | null;
   reminderTriggerAt: string | null;

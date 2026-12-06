@@ -1,0 +1,1 @@
+ALTER TABLE Aktivitas ADD COLUMN catatan TEXT NULL AFTER lokasi;

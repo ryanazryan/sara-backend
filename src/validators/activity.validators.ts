@@ -19,6 +19,7 @@ export type AktivitasFields = {
   kategori?: string | null;
   prioritas?: string | null;
   lokasi?: string | null;
+  catatan?: string | null;
   status?: string;
 };
 
@@ -31,6 +32,7 @@ const aktivitasKeys = new Set([
   "kategori",
   "prioritas",
   "lokasi",
+  "catatan",
   "status",
 ]);
 
@@ -88,6 +90,11 @@ function optionalText(value: unknown, max: number): string | null | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed.length <= max ? trimmed || null : undefined;
+}
+
+// Shared by manual activity and NLP payload validation. Empty text clears notes.
+export function parseActivityNote(value: unknown): string | null | undefined {
+  return optionalText(value, 5000);
 }
 
 // Accept explicit-zone ISO strings only; normalize to UTC for MySQL DATETIME.
@@ -168,6 +175,11 @@ export function parseAktivitas(input: unknown, patch = false): Validation<Aktivi
       }
       data[field] = parsed;
     }
+  }
+  if (Object.hasOwn(body, "catatan")) {
+    const note = parseActivityNote(body.catatan);
+    if (note === undefined) return invalid("catatan must be text (up to 5000 characters) or null");
+    data.catatan = note;
   }
   for (const field of ["waktuMulai", "waktuSelesai"] as const) {
     if (Object.hasOwn(body, field)) {
