@@ -2,7 +2,9 @@ import type { Request, Response } from "express";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import pool from "../config/database.js";
 import { lockScheduleOwner, shiftActiveReminders, ScheduleConsistencyConflict, utcMs } from "../services/schedule-consistency.service.js";
-import { parseAktivitas, parseId, parsePagination } from "../validators/activity.validators.js";
+import { parseAktivitas, parseId } from "../validators/activity.validators.js";
+import { activityOrders, activityWhere, parseActivitySearch } from "../validators/dashboard.validators.js";
+import { readSnapshot } from "../services/read-snapshot.service.js";
 import { parseActivityCreate } from "../validators/activity-create.validators.js";
 import { isFutureReminder } from "../validators/reminder.validators.js";
 import { historyCursor, attributeHistory } from "../services/history-actor.service.js";
@@ -56,36 +58,24 @@ async function getOwned(id: number, owner: number): Promise<AktivitasRow | null>
 
 
 export async function listAktivitas(req: Request, res: Response): Promise<void> {
-  const paging = parsePagination(req.query);
-
-  if (!paging.ok) {
-    res.status(422).json({
-      success: false,
-      message: paging.message,
-    });
+  const parsed = parseActivitySearch(req.query);
+  if (!parsed.ok) {
+    res.status(422).json({ success: false, message: parsed.message });
     return;
   }
-
-  const { limit, offset } = paging.data;
-
-  const [rows] = await pool.execute<AktivitasRow[]>(
-    `SELECT ${columns}
-     FROM Aktivitas
-     WHERE idPengguna = ?
-     ORDER BY idAktivitas DESC
-     LIMIT ? OFFSET ?`,
-    [userId(res), limit, offset],
-  );
-
-  res.json({
-    success: true,
-    data: rows,
-    pagination: {
-      limit,
-      offset,
-      count: rows.length,
-    },
+  const { limit, offset, sort } = parsed.data;
+  const where = activityWhere(userId(res), parsed.data);
+  const result = await readSnapshot(async (db) => {
+    const [rows] = await db.execute<AktivitasRow[]>(
+      `SELECT ${columns} FROM Aktivitas a WHERE ${where.sql} ORDER BY ${activityOrders[sort]} LIMIT ? OFFSET ?`,
+      [...where.params, limit, offset],
+    );
+    const [counts] = await db.execute<(RowDataPacket & { total: number | string })[]>(
+      `SELECT COUNT(*) AS total FROM Aktivitas a WHERE ${where.sql}`, where.params,
+    );
+    return { data: rows, pagination: { limit, offset, count: rows.length, total: Number(counts[0]?.total ?? 0) } };
   });
+  res.json({ success: true, ...result });
 }
 
 export async function readAktivitas(req: Request, res: Response): Promise<void> {

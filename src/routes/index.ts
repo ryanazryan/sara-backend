@@ -11,6 +11,7 @@ import deviceRoutes from "./device.routes.js";
 import notificationRoutes from "./notification.routes.js";
 import nlpRoutes from "./nlp.routes.js";
 import smartRoutes from "./smart.routes.js";
+import dashboardRoutes from "./dashboard.routes.js";
 
 const router = Router();
 
@@ -26,5 +27,6 @@ router.use("/api/devices", deviceRoutes);
 router.use("/api/notifications", notificationRoutes);
 router.use("/api/ai", nlpRoutes);
 router.use("/api/assistant", smartRoutes);
+router.use("/api/dashboard", dashboardRoutes);
 
 export default router;
