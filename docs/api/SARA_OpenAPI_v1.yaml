@@ -1,12 +1,10 @@
-# SARA Backend OpenAPI 3.0 — route inventory, PR #16
+# SARA Backend OpenAPI 3.0 — developer portal baseline after PR #27
 # Schemas are intentionally non-exhaustive; see module docs and validators.
 openapi: 3.0.3
 info:
   title: SARA Backend HTTP API
-  version: 1.0.0-qa16
-  description: 'Route-level OpenAPI inventory aligned with code and Postman at PR #15. Field-level validation,
-    lifecycle constraints, and individual error codes are detailed in docs/api and validators; do not treat generic
-    response schemas as exhaustive.'
+  version: 1.0.0-docs27
+  description: "SARA developer documentation baseline; inventory aligned with routes and Postman. Schemas describe supported request and response fields; module-specific constraints and some nested payloads remain non-exhaustive."
 servers:
 - url: http://localhost:3000
   description: Local development (set your own server for deployment)
@@ -81,8 +79,7 @@ paths:
       summary: Server health check
       operationId: getApiHealth
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"API is running","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsMessageSuccess"},"example":{"success":true,"message":"SARA Backend is running"}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -97,10 +94,8 @@ paths:
       summary: Readiness check with MySQL connectivity
       operationId: getApiReady
       responses:
-        '200':
-          description: MySQL is reachable
-        '503':
-          description: MySQL is temporarily unavailable
+        '200': {"description":"MySQL is reachable","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsHealthReady"},"example":{"success":true,"status":"ready"}}}}
+        '503': {"description":"MySQL is temporarily unavailable","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsHealthNotReady"},"example":{"success":false,"status":"not_ready"}}}}
       security: []
   /api/auth/register:
     post:
@@ -109,8 +104,7 @@ paths:
       summary: Register and request email verification
       operationId: postApiAuthRegister
       responses:
-        '201':
-          $ref: '#/components/responses/Created'
+        '201': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsMessageSuccess"},"example":{"success":true,"message":"Registration successful; verify your email with the OTP"}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -165,8 +159,7 @@ paths:
       summary: Verify email one-time code
       operationId: postApiAuthVerifyEmail
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsMessageSuccess"},"example":{"success":true,"message":"Email verified; you can now log in"}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -187,8 +180,7 @@ paths:
       summary: Resend email verification code
       operationId: postApiAuthResendOtp
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsMessageSuccess"},"example":{"success":true,"message":"If this email needs verification, a code will be sent when allowed"}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -217,8 +209,7 @@ paths:
             schema:
               $ref: '#/components/schemas/EmailOnly'
       responses:
-        '200':
-          description: Generic accepted response
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsMessageSuccess"},"example":{"success":true,"message":"If the account is eligible, a password reset code will be sent when allowed"}}}}
         '422':
           $ref: '#/components/responses/Unprocessable'
         '429':
@@ -269,8 +260,7 @@ paths:
             schema:
               $ref: '#/components/schemas/PasswordResetRequest'
       responses:
-        '200':
-          description: Password reset
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsMessageSuccess"},"example":{"success":true,"message":"Password reset successful; please log in again"}}}}
         '400':
           description: Invalid or expired recovery proof
         '422':
@@ -293,8 +283,7 @@ paths:
             schema:
               $ref: '#/components/schemas/PasswordChangeRequest'
       responses:
-        '200':
-          description: Password changed
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsMessageSuccess"},"example":{"success":true,"message":"Password changed; please log in again"}}}}
         '401':
           description: Invalid access token or current password
         '422':
@@ -525,9 +514,11 @@ paths:
       - Kegiatan
       summary: List owned kegiatan
       operationId: getApiKegiatan
+      parameters:
+      - {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20},"description":"Page size"}
+      - {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"maximum":1000000,"default":0},"description":"Page offset"}
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"array","items":{"$ref":"#/components/schemas/DocsKegiatanRow"}},"pagination":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0},"count":{"type":"integer","minimum":0}},"required":["limit","offset","count"]}},"required":["success","data","pagination"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -546,8 +537,7 @@ paths:
       summary: Create kegiatan
       operationId: postApiKegiatan
       responses:
-        '201':
-          $ref: '#/components/responses/Created'
+        '201': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/DocsKegiatanRow"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -573,8 +563,7 @@ paths:
       summary: Read kegiatan
       operationId: getApiKegiatanById
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/DocsKegiatanRow"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -600,8 +589,7 @@ paths:
       summary: Update kegiatan
       operationId: patchApiKegiatanById
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/DocsKegiatanRow"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -626,7 +614,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/FlexibleObject'
+              $ref: '#/components/schemas/DocsKegiatanPatch'
     delete:
       tags:
       - Kegiatan
@@ -693,8 +681,7 @@ paths:
       description: Optionally create one reminder in the same transaction. Response data remains the activity; a top-level reminder is present only when supplied in the request.
       operationId: postApiAktivitas
       responses:
-        '201':
-          $ref: '#/components/responses/Created'
+        '201': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsActivityCreated"}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -720,8 +707,7 @@ paths:
       summary: Read activity
       operationId: getApiAktivitasById
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/ActivitySearchRow"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -747,8 +733,7 @@ paths:
       summary: Update activity and pending reminder offsets
       operationId: patchApiAktivitasById
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/ActivitySearchRow"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -808,8 +793,7 @@ paths:
       summary: Set activity status
       operationId: postApiAktivitasByIdStatus
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/ActivitySearchRow"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -843,8 +827,7 @@ paths:
       description: Includes actorIdPengguna, actorSource (UNKNOWN, MANUAL, NLP_CONFIRM, SMART_CONFIRM), requestId and actorReferenceId. Unknown historical or direct SQL events are not retroactively attributed.
       operationId: getApiAktivitasByIdHistory
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"array","items":{"$ref":"#/components/schemas/DocsHistoryRow"}},"pagination":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0},"count":{"type":"integer","minimum":0}},"required":["limit","offset","count"]}},"required":["success","data","pagination"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -858,6 +841,8 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
       parameters:
+      - {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20},"description":"Page size"}
+      - {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"maximum":1000000,"default":0},"description":"Page offset"}
       - name: id
         in: path
         required: true
@@ -871,8 +856,7 @@ paths:
       summary: List reminders for activity
       operationId: getApiAktivitasByIdReminders
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"array","items":{"$ref":"#/components/schemas/DocsReminderRow"}},"pagination":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0},"count":{"type":"integer","minimum":0}},"required":["limit","offset","count"]}},"required":["success","data","pagination"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -886,6 +870,8 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
       parameters:
+      - {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20},"description":"Page size"}
+      - {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"maximum":1000000,"default":0},"description":"Page offset"}
       - name: id
         in: path
         required: true
@@ -898,8 +884,7 @@ paths:
       summary: Create reminder
       operationId: postApiAktivitasByIdReminders
       responses:
-        '201':
-          $ref: '#/components/responses/Created'
+        '201': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/DocsReminderRow"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -932,8 +917,7 @@ paths:
       summary: Read calendar in UTC range
       operationId: getApiSchedule
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsScheduleEnvelope"}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -947,6 +931,8 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
       parameters:
+      - {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20},"description":"Page size"}
+      - {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"maximum":1000000,"default":0},"description":"Page offset"}
       - name: from
         in: query
         required: true
@@ -966,8 +952,7 @@ paths:
       summary: Analyze conflicting activities in UTC interval
       operationId: getApiScheduleConflicts
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsScheduleConflictEnvelope"}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -981,6 +966,7 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
       parameters:
+      - {"name":"excludeActivityId","in":"query","schema":{"type":"integer","minimum":1},"description":"Ignore this activity when checking an edited schedule"}
       - name: startAt
         in: query
         required: true
@@ -1000,9 +986,13 @@ paths:
       summary: List owned activity audit history
       description: Includes actorIdPengguna, actorSource (UNKNOWN, MANUAL, NLP_CONFIRM, SMART_CONFIRM), requestId and actorReferenceId. Unknown historical or direct SQL events are not retroactively attributed.
       operationId: getApiHistory
+      parameters:
+      - {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20},"description":"Page size"}
+      - {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"maximum":1000000,"default":0},"description":"Page offset"}
+      - {"name":"activityId","in":"query","schema":{"type":"integer","minimum":1},"description":"Filter owned activity ID"}
+      - {"name":"eventType","in":"query","schema":{"type":"string","enum":["CREATED","UPDATED","DELETED"]},"description":"Filter event type"}
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"array","items":{"$ref":"#/components/schemas/DocsHistoryRow"}},"pagination":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0},"count":{"type":"integer","minimum":0}},"required":["limit","offset","count"]}},"required":["success","data","pagination"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -1021,9 +1011,12 @@ paths:
       - Reminders
       summary: List owned reminders
       operationId: getApiReminders
+      parameters:
+      - {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20},"description":"Page size"}
+      - {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"maximum":1000000,"default":0},"description":"Page offset"}
+      - {"name":"status","in":"query","schema":{"type":"string","enum":["PENDING","DUE","CANCELLED","EXPIRED"]},"description":"Filter reminder state"}
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"array","items":{"$ref":"#/components/schemas/DocsReminderRow"}},"pagination":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0},"count":{"type":"integer","minimum":0}},"required":["limit","offset","count"]}},"required":["success","data","pagination"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -1043,8 +1036,7 @@ paths:
       summary: Read reminder
       operationId: getApiRemindersById
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/DocsReminderRow"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -1070,8 +1062,7 @@ paths:
       summary: Update reminder
       operationId: patchApiRemindersById
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/DocsReminderRow"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -1096,7 +1087,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/FlexibleObject'
+              $ref: '#/components/schemas/DocsReminderPatch'
     delete:
       tags:
       - Reminders
@@ -1131,8 +1122,7 @@ paths:
       summary: List registered devices
       operationId: getApiDevices
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"array","items":{"$ref":"#/components/schemas/DocsDeviceRow"}}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -1151,16 +1141,14 @@ paths:
       summary: Register or update device installation
       operationId: postApiDevices
       responses:
-        '201':
-          $ref: '#/components/responses/Created'
+        '201': {"description":"New device","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/DocsDeviceRow"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
           $ref: '#/components/responses/Unprocessable'
         '500':
           $ref: '#/components/responses/ServerError'
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Existing installation updated","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/DocsDeviceRow"}},"required":["success","data"]}}}}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -1180,8 +1168,7 @@ paths:
       summary: Update device notification permission
       operationId: patchApiDevicesById
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/DocsDeviceRow"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -1206,7 +1193,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/FlexibleObject'
+              $ref: '#/components/schemas/DocsDevicePatch'
     delete:
       tags:
       - Devices
@@ -1240,9 +1227,11 @@ paths:
       - Notifications
       summary: List notification delivery history
       operationId: getApiNotifications
+      parameters:
+      - {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20},"description":"Page size"}
+      - {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"maximum":1000000,"default":0},"description":"Page offset"}
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"array","items":{"$ref":"#/components/schemas/DocsDeliveryRow"}},"pagination":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0},"count":{"type":"integer","minimum":0}},"required":["limit","offset","count"]}},"required":["success","data","pagination"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -1774,8 +1763,7 @@ paths:
       summary: Generate free-slot suggestions
       operationId: postApiAssistantSuggestions
       responses:
-        '201':
-          $ref: '#/components/responses/Created'
+        '201': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/DocsSuggestionPreview"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -1801,8 +1789,7 @@ paths:
       summary: Read owned suggestion preview
       operationId: getApiAssistantSuggestionsById
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/DocsSuggestionPreview"}},"required":["success","data"]}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -1829,8 +1816,7 @@ paths:
       summary: Apply a selected suggestion transactionally
       operationId: postApiAssistantSuggestionsByIdConfirm
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsSmartConfirmEnvelope"}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -1862,9 +1848,11 @@ paths:
       - Assistance
       summary: Read heuristic activity priority ranking
       operationId: getApiAssistantPriorities
+      parameters:
+      - {"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20},"description":"Page size"}
+      - {"name":"offset","in":"query","schema":{"type":"integer","minimum":0,"maximum":1000000,"default":0},"description":"Page offset"}
       responses:
-        '200':
-          $ref: '#/components/responses/OK'
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsPriorityEnvelope"}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -1884,6 +1872,24 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    DocsMessageSuccess: {"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"message":{"type":"string"}},"required":["success","message"]}
+    DocsHealthReady: {"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"status":{"type":"string","enum":["ready"]}},"required":["success","status"]}
+    DocsHealthNotReady: {"type":"object","properties":{"success":{"type":"boolean","enum":[false]},"status":{"type":"string","enum":["not_ready"]}},"required":["success","status"]}
+    DocsKegiatanPatch: {"type":"object","properties":{"namaKegiatan":{"type":"string","minLength":1,"maxLength":200},"deskripsi":{"type":"string","nullable":true,"maxLength":5000},"estimasiDurasi":{"type":"integer","nullable":true,"minimum":0,"maximum":100000}},"required":[],"minProperties":1,"additionalProperties":false}
+    DocsKegiatanRow: {"type":"object","properties":{"idKegiatan":{"type":"integer","minimum":1},"namaKegiatan":{"type":"string","minLength":1,"maxLength":200},"deskripsi":{"type":"string","nullable":true,"maxLength":5000},"estimasiDurasi":{"type":"integer","nullable":true,"minimum":0,"maximum":100000}},"required":["idKegiatan","namaKegiatan","deskripsi","estimasiDurasi"]}
+    DocsReminderPatch: {"type":"object","properties":{"triggerAt":{"type":"string","format":"date-time"},"expiresAt":{"type":"string","format":"date-time","nullable":true}},"required":[],"minProperties":1,"additionalProperties":false}
+    DocsDevicePatch: {"type":"object","properties":{"notificationPermission":{"type":"string","enum":["GRANTED","DENIED","UNKNOWN"]},"fcmToken":{"type":"string","nullable":true,"minLength":10,"maxLength":4096,"description":"Required permission GRANTED when a non-null FCM token is supplied."}},"required":[],"minProperties":1,"additionalProperties":false}
+    DocsReminderRow: {"type":"object","properties":{"idReminder":{"type":"integer","minimum":1},"idAktivitas":{"type":"integer","minimum":1},"triggerAt":{"type":"string","format":"date-time"},"expiresAt":{"type":"string","format":"date-time","nullable":true},"status":{"type":"string","enum":["PENDING","DUE","CANCELLED","EXPIRED"]},"revision":{"type":"integer","minimum":1},"dueAt":{"type":"string","format":"date-time","nullable":true},"createdAt":{"type":"string","format":"date-time"},"updatedAt":{"type":"string","format":"date-time"}},"required":["idReminder","idAktivitas","triggerAt","expiresAt","status","revision","dueAt","createdAt","updatedAt"]}
+    DocsDeviceRow: {"type":"object","properties":{"idDevice":{"type":"integer","minimum":1},"installationId":{"type":"string"},"platform":{"type":"string","enum":["android","ios"]},"notificationPermission":{"type":"string","enum":["GRANTED","DENIED","UNKNOWN"]},"active":{"type":"integer","enum":[0,1]},"createdAt":{"type":"string","format":"date-time"},"updatedAt":{"type":"string","format":"date-time"}},"required":["idDevice","installationId","platform","notificationPermission","active","createdAt","updatedAt"]}
+    DocsHistoryRow: {"type":"object","properties":{"idHistory":{"type":"integer","minimum":1},"idAktivitas":{"type":"integer","minimum":1},"eventType":{"type":"string","enum":["CREATED","UPDATED","DELETED"]},"oldStatus":{"type":"string","nullable":true},"newStatus":{"type":"string","nullable":true},"changes":{"type":"object","description":"Event-specific change payload."},"actorIdPengguna":{"type":"integer","nullable":true},"actorSource":{"type":"string","enum":["UNKNOWN","MANUAL","NLP_CONFIRM","SMART_CONFIRM"]},"requestId":{"type":"string","nullable":true},"actorReferenceId":{"type":"string","nullable":true},"occurredAt":{"type":"string","format":"date-time"}},"required":["idHistory","idAktivitas","eventType","oldStatus","newStatus","changes","actorIdPengguna","actorSource","requestId","actorReferenceId","occurredAt"]}
+    DocsDeliveryRow: {"type":"object","properties":{"idNotification":{"type":"integer","minimum":1},"idReminder":{"type":"integer","minimum":1},"idAktivitas":{"type":"integer","minimum":1},"reminderRevision":{"type":"integer","minimum":1},"status":{"type":"string","enum":["QUEUED","SENDING","RETRY","ACCEPTED","FAILED","SKIPPED"]},"attempts":{"type":"integer","minimum":0},"providerMessageId":{"type":"string","nullable":true},"lastErrorCode":{"type":"string","nullable":true},"createdAt":{"type":"string","format":"date-time"},"updatedAt":{"type":"string","format":"date-time"}},"required":["idNotification","idReminder","idAktivitas","reminderRevision","status","attempts","providerMessageId","lastErrorCode","createdAt","updatedAt"]}
+    DocsActivityCreated: {"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/ActivitySearchRow"},"reminder":{"type":"object","properties":{"idReminder":{"type":"integer","minimum":1},"idAktivitas":{"type":"integer","minimum":1},"triggerAt":{"type":"string","format":"date-time"},"expiresAt":{"type":"string","format":"date-time","nullable":true},"status":{"type":"string","enum":["PENDING","DUE","CANCELLED","EXPIRED"]}},"required":["idReminder","idAktivitas","triggerAt","expiresAt","status"]}},"required":["success","data"]}
+    DocsScheduleEnvelope: {"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"array","items":{"$ref":"#/components/schemas/ActivitySearchRow"}},"pagination":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0},"count":{"type":"integer","minimum":0}},"required":["limit","offset","count"]},"range":{"type":"object","properties":{"from":{"type":"string","format":"date-time"},"to":{"type":"string","format":"date-time"}},"required":["from","to"]}},"required":["success","data","pagination","range"]}
+    DocsScheduleConflictEnvelope: {"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","properties":{"conflicts":{"type":"array","items":{"$ref":"#/components/schemas/ActivitySearchRow"}}},"required":["conflicts"]}},"required":["success","data"]}
+    DocsSuggestionResult: {"type":"object","properties":{"activityId":{"type":"integer","minimum":1},"startAt":{"type":"string","format":"date-time"},"endAt":{"type":"string","format":"date-time"},"remindersUpdated":{"type":"boolean"},"shiftedReminders":{"type":"integer","minimum":0},"historyRecorded":{"type":"boolean"}},"required":["activityId","startAt","endAt","remindersUpdated","shiftedReminders","historyRecorded"]}
+    DocsSuggestionPreview: {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"activityId":{"type":"integer","minimum":1},"state":{"type":"string","enum":["READY","NO_SLOTS","APPLIED","EXPIRED"]},"availableSlots":{"type":"array","items":{"type":"object","properties":{"startAt":{"type":"string","format":"date-time"},"endAt":{"type":"string","format":"date-time"}},"required":["startAt","endAt"]}},"existingSchedule":{"type":"object","properties":{"startAt":{"type":"string","format":"date-time","nullable":true},"endAt":{"type":"string","format":"date-time","nullable":true}},"required":["startAt","endAt"]},"window":{"type":"object","properties":{"from":{"type":"string","format":"date-time"},"to":{"type":"string","format":"date-time"},"durationMinutes":{"type":"integer"},"bufferMinutes":{"type":"integer"}},"required":["from","to","durationMinutes","bufferMinutes"]},"conflicts":{"type":"array","items":{"type":"object","properties":{"idAktivitas":{"type":"integer","minimum":1},"namaAktivitas":{"type":"string"},"waktuMulai":{"type":"string","format":"date-time","nullable":true},"waktuSelesai":{"type":"string","format":"date-time","nullable":true}},"required":["idAktivitas","namaAktivitas","waktuMulai","waktuSelesai"]}},"requiresReminderReview":{"type":"boolean"},"method":{"type":"string"},"createdAt":{"type":"string","format":"date-time"},"expiresAt":{"type":"string","format":"date-time"},"selectedIndex":{"type":"integer","nullable":true},"result":{"$ref":"#/components/schemas/DocsSuggestionResult"}},"required":["id","activityId","state","availableSlots","existingSchedule","window","conflicts","requiresReminderReview","method","createdAt","expiresAt"]}
+    DocsSmartConfirmEnvelope: {"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"$ref":"#/components/schemas/DocsSuggestionResult"},"replayed":{"type":"boolean"}},"required":["success","data","replayed"]}
+    DocsPriorityEnvelope: {"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"array","items":{"type":"object","properties":{"idAktivitas":{"type":"integer","minimum":1},"namaAktivitas":{"type":"string"},"idKegiatan":{"type":"integer","nullable":true},"waktuMulai":{"type":"string","format":"date-time","nullable":true},"waktuSelesai":{"type":"string","format":"date-time","nullable":true},"status":{"type":"string"},"prioritas":{"type":"string","nullable":true},"score":{"type":"integer"},"reasons":{"type":"array","items":{"type":"string"}}},"required":["idAktivitas","namaAktivitas","idKegiatan","waktuMulai","waktuSelesai","status","prioritas","score","reasons"]}},"pagination":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0},"count":{"type":"integer","minimum":0}},"required":["limit","offset","count"]},"methodology":{"type":"string"}},"required":["success","data","pagination","methodology"]}
     DashboardActivity: {"type":"object","properties":{"idAktivitas":{"type":"integer","minimum":0},"idKegiatan":{"type":"integer","nullable":true},"namaAktivitas":{"type":"string"},"waktuMulai":{"type":"string","format":"date-time","nullable":true},"waktuSelesai":{"type":"string","format":"date-time","nullable":true},"kategori":{"type":"string","nullable":true},"prioritas":{"type":"string","nullable":true},"lokasi":{"type":"string","nullable":true},"catatan":{"type":"string","nullable":true},"status":{"type":"string"},"hasReminder":{"type":"boolean"}},"required":["idAktivitas","idKegiatan","namaAktivitas","waktuMulai","waktuSelesai","kategori","prioritas","lokasi","catatan","status","hasReminder"]}
     DashboardOverviewEnvelope: {"type":"object","properties":{"success":{"type":"boolean"},"data":{"type":"object","properties":{"date":{"type":"string","format":"date"},"timeZone":{"type":"string"},"range":{"type":"object","properties":{"from":{"type":"string","format":"date-time"},"to":{"type":"string","format":"date-time"}},"required":["from","to"]},"generatedAt":{"type":"string","format":"date-time"},"summary":{"type":"object","properties":{"totalToday":{"type":"integer","minimum":0},"completedToday":{"type":"integer","minimum":0},"pendingToday":{"type":"integer","minimum":0},"cancelledToday":{"type":"integer","minimum":0},"overdueToday":{"type":"integer","minimum":0}},"required":["totalToday","completedToday","pendingToday","cancelledToday","overdueToday"]},"todayActivities":{"type":"array","items":{"$ref":"#/components/schemas/DashboardActivity"}},"upcomingActivities":{"type":"array","items":{"$ref":"#/components/schemas/DashboardActivity"}},"unreadNotificationCount":{"type":"integer","minimum":0}},"required":["date","timeZone","range","generatedAt","summary","todayActivities","upcomingActivities","unreadNotificationCount"]}},"required":["success","data"]}
     ActivitySearchRow: {"type":"object","properties":{"idAktivitas":{"type":"integer","minimum":0},"idKegiatan":{"type":"integer","nullable":true},"namaAktivitas":{"type":"string"},"waktuMulai":{"type":"string","format":"date-time","nullable":true},"waktuSelesai":{"type":"string","format":"date-time","nullable":true},"kategori":{"type":"string","nullable":true},"prioritas":{"type":"string","nullable":true},"lokasi":{"type":"string","nullable":true},"catatan":{"type":"string","nullable":true},"status":{"type":"string"}},"required":["idAktivitas","idKegiatan","namaAktivitas","waktuMulai","waktuSelesai","kategori","prioritas","lokasi","catatan","status"]}

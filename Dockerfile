@@ -18,6 +18,7 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json ./package.json
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node database/migrations ./database/migrations
+COPY --chown=node:node docs/api/SARA_OpenAPI_v1.yaml ./docs/api/SARA_OpenAPI_v1.yaml
 USER node
 EXPOSE 3000
 CMD ["node", "dist/server.js"]
