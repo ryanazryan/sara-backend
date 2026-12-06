@@ -127,11 +127,23 @@ paths:
     post:
       tags:
       - Authentication
-      summary: Login and receive JWT
+      summary: Login and receive an access token and rotating refresh token
       operationId: postApiAuthLogin
       responses:
         '200':
-          $ref: '#/components/responses/OK'
+          description: New 30-day session with a 15-minute access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionLoginEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Email not verified
+        '409':
+          description: Active session limit reached
+        '429':
+          description: Too many authentication requests
         '400':
           $ref: '#/components/responses/BadRequest'
         '422':
@@ -405,6 +417,107 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '429':
           description: Profile write rate limit exceeded
+  /api/auth/refresh:
+    post:
+      tags: [Authentication]
+      summary: Rotate refresh token and issue a new access token
+      operationId: postApiAuthRefresh
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionRefreshRequest'
+      responses:
+        '200':
+          description: Rotated token bundle; old refresh token must never be reused
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionTokenEnvelope'
+        '401':
+          description: Invalid, expired, revoked or reused refresh token; login again
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          description: Too many refresh requests
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Revoke the current session
+      operationId: postApiAuthLogout
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Legacy JWT has no individual session; login again or logout all
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/auth/logout-all:
+    post:
+      tags: [Authentication]
+      summary: Revoke all sessions and legacy access tokens for the authenticated account
+      operationId: postApiAuthLogoutAll
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/auth/sessions:
+    get:
+      tags: [Authentication]
+      summary: List active sessions belonging to the authenticated account
+      operationId: getApiAuthSessions
+      responses:
+        '200':
+          description: Active sessions, excluding tokens and other accounts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                    enum: [true]
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuthSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/auth/sessions/{id}:
+    delete:
+      tags: [Authentication]
+      summary: Revoke an owned session
+      operationId: deleteApiAuthSession
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/kegiatan:
     get:
       tags:
@@ -1457,6 +1570,95 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    SessionRefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          format: password
+    SessionTokenBundle:
+      type: object
+      required: [token, refreshToken, expiresIn, refreshExpiresAt, sessionId]
+      properties:
+        token:
+          type: string
+          description: Bearer access JWT
+        refreshToken:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          format: password
+        expiresIn:
+          type: integer
+          example: 900
+        refreshExpiresAt:
+          type: string
+          format: date-time
+          description: Fixed absolute session expiry; rotation does not extend it
+        sessionId:
+          type: string
+          format: uuid
+    SessionTokenEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          $ref: '#/components/schemas/SessionTokenBundle'
+    SessionLoginEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        data:
+          allOf:
+          - $ref: '#/components/schemas/SessionTokenBundle'
+          - type: object
+            required: [user]
+            properties:
+              user:
+                type: object
+                required: [id, name, email]
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  email:
+                    type: string
+                    format: email
+    AuthSession:
+      type: object
+      required: [sessionId, deviceName, platform, createdAt, lastRefreshedAt, expiresAt, current]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        deviceName:
+          type: string
+          nullable: true
+          maxLength: 100
+        platform:
+          type: string
+          nullable: true
+          enum: [android, ios, web, other, null]
+        createdAt:
+          type: string
+          format: date-time
+        lastRefreshedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        current:
+          type: boolean
     ProfilePatch:
       type: object
       additionalProperties: false
@@ -1593,6 +1795,14 @@ components:
         password:
           type: string
           format: password
+        deviceName:
+          type: string
+          nullable: true
+          maxLength: 100
+        platform:
+          type: string
+          nullable: true
+          enum: [android, ios, web, other, null]
     EmailOnly:
       type: object
       required:

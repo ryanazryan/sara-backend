@@ -46,6 +46,9 @@ test("account recovery: generic request, cooldown, purpose isolation, attempt li
     }
     const userId = ids[0];
     const oldToken = await issueAccessToken(userId);
+    const priorLogin = await send("/login", { email, password: oldPassword });
+    assert.equal(priorLogin.status, 200);
+    const priorSession = priorLogin.body.data;
     const otherToken = await issueAccessToken(ids[1]);
     const known = await send("/forgot-password", { email });
     assert.equal(known.status, 200);
@@ -80,6 +83,8 @@ test("account recovery: generic request, cooldown, purpose isolation, attempt li
     const outcomes = await Promise.all([send("/reset-password", body), send("/reset-password", body)]);
     assert.deepEqual(outcomes.map(x => x.status).sort(), [200, 400]);
     assert.equal((await send("/me", undefined, oldToken)).status, 401);
+    assert.equal((await send("/me", undefined, priorSession.token)).status, 401);
+    assert.equal((await send("/refresh", { refreshToken: priorSession.refreshToken })).status, 401);
     assert.equal((await send("/me", undefined, otherToken)).status, 200);
     assert.equal((await send("/login", { email, password: oldPassword })).status, 401);
     const login = await send("/login", { email, password: newPassword });

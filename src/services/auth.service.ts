@@ -1,6 +1,8 @@
 import { createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { SignJWT, jwtVerify } from "jose";
+import { ACCESS_TOKEN_TTL_SECONDS } from "./session-token.service.js";
+import { validSessionId } from "../validators/session.validators.js";
 
 const scryptAsync = promisify(scrypt);
 const HASH_SCHEME = "scrypt";
@@ -56,20 +58,22 @@ export function otpMatches(idPengguna: number, code: string, stored: string): bo
   );
 }
 
-export async function issueAccessToken(idPengguna: number, authVersion = 0): Promise<string> {
+export async function issueAccessToken(idPengguna: number, authVersion = 0, sessionId?: string): Promise<string> {
   if (!Number.isSafeInteger(idPengguna) || idPengguna < 1 || idPengguna > MAX_USER_ID) {
     throw new Error("Invalid user ID for access token");
   }
   if (!Number.isSafeInteger(authVersion) || authVersion < 0 || authVersion > MAX_USER_ID) throw new Error("Invalid auth version");
-  return new SignJWT({ authVersion })
+  if (sessionId !== undefined && !validSessionId(sessionId)) throw new Error("Invalid session ID for access token");
+  const now = Math.floor(Date.now() / 1000);
+  return new SignJWT({ authVersion, ...(sessionId === undefined ? {} : { sid: sessionId }) })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setSubject(String(idPengguna))
-    .setIssuedAt()
-    .setExpirationTime("7d")
+    .setIssuedAt(now)
+    .setExpirationTime(now + (sessionId === undefined ? MAX_JWT_LIFETIME_SECONDS : ACCESS_TOKEN_TTL_SECONDS))
     .sign(secretBytes("JWT_SECRET"));
 }
 
-export async function verifyAccessClaims(token: string): Promise<{ userId: number; authVersion: number } | null> {
+export async function verifyAccessClaims(token: string): Promise<{ userId: number; authVersion: number; sessionId: string | null } | null> {
   try {
     const { payload, protectedHeader } = await jwtVerify(token, secretBytes("JWT_SECRET"), {
       algorithms: ["HS256"],
@@ -84,7 +88,9 @@ export async function verifyAccessClaims(token: string): Promise<{ userId: numbe
     const id = Number(payload.sub);
     const version = payload.authVersion === undefined ? 0 : payload.authVersion;
     if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0 || version > MAX_USER_ID) return null;
-    return Number.isSafeInteger(id) && id >= 1 && id <= MAX_USER_ID ? { userId: id, authVersion: version } : null;
+    const sid = payload.sid;
+    if (sid !== undefined && (!validSessionId(sid) || payload.authVersion === undefined || payload.exp - payload.iat > ACCESS_TOKEN_TTL_SECONDS)) return null;
+    return Number.isSafeInteger(id) && id >= 1 && id <= MAX_USER_ID ? { userId: id, authVersion: version, sessionId: sid === undefined ? null : sid as string } : null;
   } catch {
     return null;
   }
