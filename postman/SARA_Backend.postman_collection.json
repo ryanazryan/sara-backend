@@ -2551,7 +2551,7 @@
               }
             ],
             "url": "{{baseUrl}}/dashboard/overview?timeZone=Asia%2FMakassar",
-            "description": "See docs/DASHBOARD_ACTIVITY_INBOX_V1.md."
+            "description": "Includes data.weeklyRhythm: seven local start-date buckets from Monday to Sunday. See docs/WEEKLY_RHYTHM_V1.md."
           },
           "response": [],
           "event": [
@@ -2560,7 +2560,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Weekly rhythm: seven days and consistent totals\", () => { const w=pm.response.json().data.weeklyRhythm; pm.expect(w.days.length).to.eql(7); pm.expect(w.total).to.eql(w.completed+w.pending+w.cancelled); pm.expect(w.days.reduce((n,d)=>n+d.total,0)).to.eql(w.total); });"
                 ]
               }
             }

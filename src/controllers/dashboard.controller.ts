@@ -4,6 +4,7 @@ import { parseDashboardQuery } from "../validators/dashboard.validators.js";
 import { localDayBounds,utcSql } from "../services/dashboard-time.service.js";
 import { readSnapshot } from "../services/read-snapshot.service.js";
 import { unreadInboxCount } from "../services/inbox.service.js";
+import { readWeeklyRhythm } from "../services/weekly-rhythm.service.js";
 
 type SummaryRow=RowDataPacket&{totalToday:number|string;completedToday:number|string;pendingToday:number|string;cancelledToday:number|string;overdueToday:number|string};
 const pending="a.status NOT IN ('DONE','CANCELLED')";
@@ -20,7 +21,7 @@ export async function dashboardOverview(req:Request,res:Response):Promise<void>{
     const [upcoming]=await db.execute<RowDataPacket[]>(`SELECT ${columns} FROM Aktivitas a WHERE a.idPengguna=? AND a.waktuMulai>=? AND ${pending} ORDER BY a.waktuMulai,a.idAktivitas LIMIT ?`,[at,owner,to,upcomingLimit]);
     const count=counts[0];
     const map=(rows:RowDataPacket[])=>rows.map(row=>({...row,hasReminder:Boolean(row.hasReminder)}));
-    return {date:bounds.date,timeZone,range:{from:bounds.from,to:bounds.to},generatedAt:now.toISOString(),summary:{totalToday:Number(count.totalToday),completedToday:Number(count.completedToday),pendingToday:Number(count.pendingToday),cancelledToday:Number(count.cancelledToday),overdueToday:Number(count.overdueToday)},todayActivities:map(today),upcomingActivities:map(upcoming),unreadNotificationCount:await unreadInboxCount(db,owner)};
+    return {date:bounds.date,timeZone,range:{from:bounds.from,to:bounds.to},generatedAt:now.toISOString(),summary:{totalToday:Number(count.totalToday),completedToday:Number(count.completedToday),pendingToday:Number(count.pendingToday),cancelledToday:Number(count.cancelledToday),overdueToday:Number(count.overdueToday)},todayActivities:map(today),upcomingActivities:map(upcoming),unreadNotificationCount:await unreadInboxCount(db,owner),weeklyRhythm:await readWeeklyRhythm(db,owner,timeZone,now)};
   });
   res.json({success:true,data});
 }
