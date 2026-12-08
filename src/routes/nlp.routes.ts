@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { readMedia, extractUploadedMedia } from "../controllers/multimodal.controller.js";
 import { readVoiceAudio, transcribeVoiceAudio } from "../controllers/voice.controller.js";
 import { rateLimit } from "express-rate-limit";
 import { requireAuth } from "../middlewares/auth.middleware.js";
@@ -20,6 +21,11 @@ const voiceIpLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHea
 const voiceAccountLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 10, keyGenerator: (_req,res)=>"voice:"+String(res.locals.authUserId), standardHeaders: true, legacyHeaders: false, message: { success: false, code: "VOICE_RATE_LIMITED", message: "Too many voice requests" } });
 const voiceGlobalLimiter = rateLimit({ windowMs: 60_000, limit: 15, keyGenerator: ()=>"voice-global", standardHeaders: true, legacyHeaders: false, message: { success: false, code: "VOICE_RATE_LIMITED", message: "Voice service busy" } });
 router.post("/audio/transcribe", voiceIpLimiter, voiceAccountLimiter, voiceGlobalLimiter, readVoiceAudio, transcribeVoiceAudio);
+const mediaIpLimiter = rateLimit({windowMs:15*60_000,limit:20,standardHeaders:true,legacyHeaders:false,message:{success:false,code:"MEDIA_RATE_LIMITED",message:"Too many media requests"}});
+const mediaAccountLimiter = rateLimit({windowMs:15*60_000,limit:5,keyGenerator:(_req,res)=>"media:"+String(res.locals.authUserId),standardHeaders:true,legacyHeaders:false,message:{success:false,code:"MEDIA_RATE_LIMITED",message:"Too many media requests"}});
+const mediaGlobalLimiter = rateLimit({windowMs:60_000,limit:10,keyGenerator:()=>"media-global",standardHeaders:true,legacyHeaders:false,message:{success:false,code:"MEDIA_RATE_LIMITED",message:"Media service busy"}});
+router.post("/image/extract",mediaIpLimiter,mediaAccountLimiter,mediaGlobalLimiter,readMedia("IMAGE"),extractUploadedMedia);
+router.post("/document/extract",mediaIpLimiter,mediaAccountLimiter,mediaGlobalLimiter,readMedia("DOCUMENT"),extractUploadedMedia);
 router.post("/parse", parseLimiter, accountParseLimiter, parseNaturalLanguage);
 router.get("/interpretations/:id", readInterpretation);
 router.post("/interpretations/:id/confirm", parseLimiter, confirmInterpretation);

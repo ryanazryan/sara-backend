@@ -1336,6 +1336,52 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {description: Local or upstream quota/concurrency limit}
         '503': {description: Feature disabled or provider unavailable}
+  /api/ai/image/extract:
+    post:
+      tags: [NLP]
+      summary: Extract reviewable text from an image
+      description: Authenticated raw binary extraction, maximum 5 MiB. No local file persistence or activity creation. External Gemini processing; review text before sending a 4-500 character command to the planner. Feature disabled by default.
+      operationId: postApiAiImageExtract
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema: {type: string, format: binary}
+          image/png:
+            schema: {type: string, format: binary}
+          image/webp:
+            schema: {type: string, format: binary}
+      responses:
+        '200': {"description":"Reviewable extracted text","content":{"application/json":{"schema":{"type":"object","required":["success","data"],"properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","required":["sourceType","extractedText","requiresReview"],"properties":{"sourceType":{"type":"string","enum":["IMAGE"]},"extractedText":{"type":"string","minLength":1,"maxLength":4096},"requiresReview":{"type":"boolean","enum":[true]}}}}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {description: File exceeds 5 MiB}
+        '415': {description: Unsupported media type or encoding}
+        '422': {description: Invalid file or empty or oversized extracted text}
+        '429': {description: Rate limit or upstream quota or concurrency limit}
+        '502': {description: Invalid or incomplete provider response}
+        '503': {description: Feature disabled or provider unavailable}
+        '504': {description: Provider timeout}
+  /api/ai/document/extract:
+    post:
+      tags: [NLP]
+      summary: Extract reviewable text from a PDF
+      description: Authenticated raw binary extraction, maximum 5 MiB. No local file persistence or activity creation. External Gemini processing; review text before sending a 4-500 character command to the planner. Feature disabled by default.
+      operationId: postApiAiDocumentExtract
+      requestBody:
+        required: true
+        content:
+          application/pdf:
+            schema: {type: string, format: binary}
+      responses:
+        '200': {"description":"Reviewable extracted text","content":{"application/json":{"schema":{"type":"object","required":["success","data"],"properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","required":["sourceType","extractedText","requiresReview"],"properties":{"sourceType":{"type":"string","enum":["DOCUMENT"]},"extractedText":{"type":"string","minLength":1,"maxLength":4096},"requiresReview":{"type":"boolean","enum":[true]}}}}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {description: File exceeds 5 MiB}
+        '415': {description: Unsupported media type or encoding}
+        '422': {description: Invalid file or empty or oversized extracted text}
+        '429': {description: Rate limit or upstream quota or concurrency limit}
+        '502': {description: Invalid or incomplete provider response}
+        '503': {description: Feature disabled or provider unavailable}
+        '504': {description: Provider timeout}
   /api/ai/parse:
     post:
       tags:
