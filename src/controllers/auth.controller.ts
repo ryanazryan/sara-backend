@@ -13,7 +13,7 @@ import {
   verifyPassword,
 } from "../services/auth.service.js";
 import { sendVerificationCode } from "../services/email.service.js";
-import { createSession } from "../services/session.service.js";
+import { beginLogin } from "../services/totp.service.js";
 import { parseDeviceMetadata } from "../validators/session.validators.js";
 import {
   parseEmailOnly,
@@ -147,15 +147,8 @@ export async function login(req: Request, res: Response): Promise<void> {
       .json({ success: false, message: "Email not verified", code: "EMAIL_NOT_VERIFIED" });
     return;
   }
-  const result = await createSession(user.idPengguna, user.authVersion, metadata.data);
-  if (result.kind !== "ok") {
-    if (result.kind === "limit") { res.status(409).json({ success: false, code: "SESSION_LIMIT", message: "Active session limit reached; revoke another session" }); return; }
-    res.status(401).json({ success: false, code: "INVALID_CREDENTIALS", message: "Invalid email or password" }); return;
-  }
-  res.json({
-    success: true,
-    data: { ...result.data, user: { id: user.idPengguna, name: user.nama, email: user.email } },
-  });
+  const result = await beginLogin(user.idPengguna, user.authVersion, metadata.data);
+  res.set("Cache-Control", "no-store").status(result.status).json(result.body);
 }
 
 export async function resendOtp(req: Request, res: Response): Promise<void> {

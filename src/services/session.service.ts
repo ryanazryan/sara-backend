@@ -41,6 +41,15 @@ async function tokens(db: PoolConnection, userId: number, version: number, sessi
 }
 export async function createSession(userId: number, expectedVersion: number, device: DeviceMetadata): Promise<{ kind: "ok"; data: SessionTokens } | { kind: "invalid" | "limit" }> {
   return transaction(async (db) => {
+    const user = await lockUser(db,userId);
+    if (!user?.emailVerified || user.authVersion !== expectedVersion) return {kind:"invalid"};
+    const [f] = await db.execute<RowDataPacket[]>("SELECT 1 FROM user_totp WHERE idPengguna=? AND enabledAt IS NOT NULL FOR UPDATE",[userId]);
+    if(f.length) return {kind:"invalid"}; // Password-only helper may never bypass MFA.
+    return createSessionLocked(db,userId,expectedVersion,device);
+  });
+}
+// Internal helper: caller must hold user lock and authorize password-only or MFA path.
+export async function createSessionLocked(db: PoolConnection, userId: number, expectedVersion: number, device: DeviceMetadata): Promise<{ kind: "ok"; data: SessionTokens } | { kind: "invalid" | "limit" }> {
     const user = await lockUser(db, userId);
     // The password was checked before taking this lock. A password change increments authVersion.
     if (!user?.emailVerified || user.authVersion !== expectedVersion) return { kind: "invalid" };
@@ -55,7 +64,6 @@ export async function createSession(userId: number, expectedVersion: number, dev
     const session = await lockSession(db, userId, idSession);
     if (!session) throw new Error("Session insert not visible");
     return { kind: "ok", data: await tokens(db, userId, expectedVersion, session) };
-  });
 }
 export async function rotateRefreshToken(rawToken: string): Promise<{ kind: "ok"; data: SessionTokens } | { kind: "invalid" | "reused" }> {
   const hash = refreshTokenDigest(rawToken);

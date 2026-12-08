@@ -307,17 +307,16 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"HTTP 200 login\", () => pm.response.to.have.status(200));",
-                  "const json=pm.response.json();",
-                  "pm.test(\"Token dan user tersedia\", () => { pm.expect(json.success).to.eql(true); pm.expect(json.data.token).to.be.a(\"string\"); pm.expect(json.data.user.id).to.be.a(\"number\"); });",
-                  "if (json.success && json.data && json.data.token) {",
-                  "  pm.environment.set(\"accessToken\", json.data.token);",
-                  "  pm.environment.set(\"userId\", String(json.data.user.id));",
-                  "}",
-                  "if (pm.response.code === 200 && json.data) {",
-                  "  pm.environment.set(\"refreshToken\", json.data.refreshToken);",
-                  "  pm.environment.set(\"sessionId\", json.data.sessionId);",
-                  "}"
+                  "const r=pm.response.json();",
+                  "pm.test(\"Login or MFA challenge\",()=>pm.expect(pm.response.code).to.be.oneOf([200,202]));",
+                  "if(pm.response.code===202 && r.data?.requiresTwoFactor===true){",
+                  "  for(const k of [\"accessToken\",\"refreshToken\",\"sessionId\",\"userId\"])pm.environment.set(k,\"\");",
+                  "  pm.environment.set(\"mfaChallengeToken\",r.data.challengeToken);",
+                  "  pm.test(\"Challenge contains no session tokens\",()=>{pm.expect(r.data.token).to.be.undefined;pm.expect(r.data.refreshToken).to.be.undefined;});",
+                  "} else if(pm.response.code===200 && r.data?.token){",
+                  "  pm.environment.set(\"mfaChallengeToken\",\"\");",
+                  "  pm.environment.set(\"accessToken\",r.data.token);pm.environment.set(\"refreshToken\",r.data.refreshToken);pm.environment.set(\"sessionId\",r.data.sessionId);pm.environment.set(\"userId\",String(r.data.user.id));",
+                  "} else {pm.test(\"Valid login envelope\",()=>{throw Error(\"Unexpected response\");});}"
                 ]
               }
             }
@@ -2855,6 +2854,276 @@
             "url": "{{baseUrl}}/ai/audio/transcribe",
             "description": "Choose a 1–60 second 16 kHz mono 16-bit PCM WAV. Requires enabled voice provider. Review transcript before using NLP."
           },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "16 · TOTP 2FA (manual)",
+      "description": "Do not run as a collection. Secret/recovery codes must remain local. Enabling/disabling/regenerating revokes sessions.",
+      "item": [
+        {
+          "name": "2FA status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/2fa/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "2fa",
+                "status"
+              ]
+            },
+            "description": "Read two-factor status"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\",()=>pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Setup TOTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/2fa/setup",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "2fa",
+                "setup"
+              ]
+            },
+            "description": "Create pending TOTP enrollment; requires password",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\",()=>pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Enable TOTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/2fa/enable",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "2fa",
+                "enable"
+              ]
+            },
+            "description": "Confirm enrollment and revoke sessions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"{{password}}\",\n  \"code\": \"{{mfaCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\",()=>pm.response.to.have.status(200));",
+                  "if(pm.response.code===200){for(const k of [\"accessToken\",\"refreshToken\",\"sessionId\",\"userId\",\"mfaChallengeToken\"])pm.environment.set(k,\"\");}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Verify login challenge",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/2fa/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "2fa",
+                "verify"
+              ]
+            },
+            "description": "Exchange password-verified challenge and unused factor for session",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"challengeToken\": \"{{mfaChallengeToken}}\",\n  \"method\": \"{{mfaMethod}}\",\n  \"code\": \"{{mfaCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\",()=>pm.response.to.have.status(200));",
+                  "const r=pm.response.json();if(pm.response.code===200 && r.data?.token){pm.environment.set(\"accessToken\",r.data.token);pm.environment.set(\"refreshToken\",r.data.refreshToken);pm.environment.set(\"sessionId\",r.data.sessionId);pm.environment.set(\"userId\",String(r.data.user.id));pm.environment.set(\"mfaChallengeToken\",\"\");}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Disable 2FA",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/2fa/disable",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "2fa",
+                "disable"
+              ]
+            },
+            "description": "Disable 2FA after password and fresh factor; revoke sessions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"{{password}}\",\n  \"method\": \"{{mfaMethod}}\",\n  \"code\": \"{{mfaCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\",()=>pm.response.to.have.status(200));",
+                  "if(pm.response.code===200){for(const k of [\"accessToken\",\"refreshToken\",\"sessionId\",\"userId\",\"mfaChallengeToken\"])pm.environment.set(k,\"\");}"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Regenerate recovery codes",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/2fa/recovery-codes/regenerate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "2fa",
+                "recovery-codes",
+                "regenerate"
+              ]
+            },
+            "description": "Replace recovery codes after password and fresh factor; revoke sessions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"{{password}}\",\n  \"method\": \"{{mfaMethod}}\",\n  \"code\": \"{{mfaCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\",()=>pm.response.to.have.status(200));",
+                  "if(pm.response.code===200){for(const k of [\"accessToken\",\"refreshToken\",\"sessionId\",\"userId\",\"mfaChallengeToken\"])pm.environment.set(k,\"\");}"
+                ]
+              }
+            }
+          ],
           "response": []
         }
       ]

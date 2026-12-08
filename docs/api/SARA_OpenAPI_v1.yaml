@@ -170,7 +170,8 @@ paths:
     post:
       tags:
       - Authentication
-      summary: Login and receive an access token and rotating refresh token
+      summary: Login or receive a two-factor challenge
+      description: Accounts with 2FA enabled return HTTP 202 without access or refresh tokens; submit challengeToken and factor to /api/auth/2fa/verify.
       operationId: postApiAuthLogin
       responses:
         '200':
@@ -179,6 +180,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SessionLoginEnvelope'
+        '202': {"description":"Password verified; second factor required. No session tokens.","content":{"application/json":{"schema":{"type":"object","required":["success","data"],"properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","required":["requiresTwoFactor","challengeToken","expiresIn","methods"],"properties":{"requiresTwoFactor":{"type":"boolean","enum":[true]},"challengeToken":{"type":"string"},"expiresIn":{"type":"integer","example":300},"methods":{"type":"array","items":{"type":"string","enum":["totp","recovery"]}}}}}}}}}
+        '503': {"description":"MFA key unavailable; enabled accounts fail closed"}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1970,6 +1973,90 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/auth/2fa/status:
+    get:
+      tags: [Authentication]
+      summary: "Read two-factor status"
+      operationId: getApiAuth2fastatus
+      responses:
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","required":["success","data"],"properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","required":["enabled","setupPending","recoveryCodesRemaining","available"],"properties":{"enabled":{"type":"boolean"},"setupPending":{"type":"boolean"},"recoveryCodesRemaining":{"type":"integer"},"available":{"type":"boolean"}}}}}}}}
+        '401': {"description":"Invalid credentials, session, challenge or factor"}
+        '409': {"description":"MFA state conflict or session limit"}
+        '422': {"description":"Invalid request"}
+        '429': {"description":"Rate limited"}
+        '503': {"description":"MFA unavailable"}
+        '500': {"description":"Server error"}
+  /api/auth/2fa/setup:
+    post:
+      tags: [Authentication]
+      summary: "Create pending TOTP enrollment; requires password"
+      operationId: postApiAuth2fasetup
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","required":["password"],"properties":{"password":{"type":"string","format":"password","maxLength":72}}}}}}
+      responses:
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","required":["success","data"],"properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","required":["secret","otpauthUri","expiresIn"],"properties":{"secret":{"type":"string"},"otpauthUri":{"type":"string"},"expiresIn":{"type":"integer","example":600}}}}}}}}
+        '401': {"description":"Invalid credentials, session, challenge or factor"}
+        '409': {"description":"MFA state conflict or session limit"}
+        '422': {"description":"Invalid request"}
+        '429': {"description":"Rate limited"}
+        '503': {"description":"MFA unavailable"}
+        '500': {"description":"Server error"}
+  /api/auth/2fa/enable:
+    post:
+      tags: [Authentication]
+      summary: "Confirm enrollment and revoke sessions"
+      operationId: postApiAuth2faenable
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","required":["password","code"],"properties":{"password":{"type":"string","format":"password","maxLength":72},"code":{"type":"string","pattern":"^\\d{6}$"}}}}}}
+      responses:
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","required":["success","data"],"properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","required":["enabled","recoveryCodes","reauthenticate"],"properties":{"enabled":{"type":"boolean"},"recoveryCodes":{"type":"array","items":{"type":"string"}},"reauthenticate":{"type":"boolean"}}}}}}}}
+        '401': {"description":"Invalid credentials, session, challenge or factor"}
+        '409': {"description":"MFA state conflict or session limit"}
+        '422': {"description":"Invalid request"}
+        '429': {"description":"Rate limited"}
+        '503': {"description":"MFA unavailable"}
+        '500': {"description":"Server error"}
+  /api/auth/2fa/verify:
+    post:
+      tags: [Authentication]
+      summary: "Exchange password-verified challenge and unused factor for session"
+      operationId: postApiAuth2faverify
+      security: []
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","required":["challengeToken","method","code"],"properties":{"challengeToken":{"type":"string","pattern":"^[0-9a-f]{64}$"},"method":{"type":"string","enum":["totp","recovery"]},"code":{"type":"string","maxLength":39}}}}}}
+      responses:
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SessionLoginEnvelope"}}}}
+        '401': {"description":"Invalid credentials, session, challenge or factor"}
+        '409': {"description":"MFA state conflict or session limit"}
+        '422': {"description":"Invalid request"}
+        '429': {"description":"Rate limited"}
+        '503': {"description":"MFA unavailable"}
+        '500': {"description":"Server error"}
+  /api/auth/2fa/disable:
+    post:
+      tags: [Authentication]
+      summary: "Disable 2FA after password and fresh factor; revoke sessions"
+      operationId: postApiAuth2fadisable
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","required":["password","method","code"],"properties":{"password":{"type":"string","format":"password","maxLength":72},"method":{"type":"string","enum":["totp","recovery"]},"code":{"type":"string","maxLength":39}}}}}}
+      responses:
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","required":["success","data"],"properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","required":["enabled","reauthenticate"],"properties":{"enabled":{"type":"boolean"},"reauthenticate":{"type":"boolean"}}}}}}}}
+        '401': {"description":"Invalid credentials, session, challenge or factor"}
+        '409': {"description":"MFA state conflict or session limit"}
+        '422': {"description":"Invalid request"}
+        '429': {"description":"Rate limited"}
+        '503': {"description":"MFA unavailable"}
+        '500': {"description":"Server error"}
+  /api/auth/2fa/recovery-codes/regenerate:
+    post:
+      tags: [Authentication]
+      summary: "Replace recovery codes after password and fresh factor; revoke sessions"
+      operationId: postApiAuth2farecoverycodesregenerate
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","required":["password","method","code"],"properties":{"password":{"type":"string","format":"password","maxLength":72},"method":{"type":"string","enum":["totp","recovery"]},"code":{"type":"string","maxLength":39}}}}}}
+      responses:
+        '200': {"description":"Success","content":{"application/json":{"schema":{"type":"object","required":["success","data"],"properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","required":["enabled","recoveryCodes","reauthenticate"],"properties":{"enabled":{"type":"boolean"},"recoveryCodes":{"type":"array","items":{"type":"string"}},"reauthenticate":{"type":"boolean"}}}}}}}}
+        '401': {"description":"Invalid credentials, session, challenge or factor"}
+        '409': {"description":"MFA state conflict or session limit"}
+        '422': {"description":"Invalid request"}
+        '429': {"description":"Rate limited"}
+        '503': {"description":"MFA unavailable"}
+        '500': {"description":"Server error"}
 components:
   securitySchemes:
     bearerAuth:

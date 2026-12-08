@@ -15,7 +15,7 @@ test("public API index negotiates representations and renders every documented o
   t.after(() => { if (old === undefined) delete process.env.SARA_DEPLOYMENT_ENV; else process.env.SARA_DEPLOYMENT_ENV = old; });
   const spec:unknown=parse(readFileSync("docs/api/SARA_OpenAPI_v1.yaml","utf8"));
   const inventory=collectOperations(spec);
-  assert.ok(inventory.length>=71);
+  assert.ok(inventory.length>=77);
   const app=express();app.use("/api",apiIndexRoutes);app.get("/api/health",(_req,res)=>res.json({health:true}));
   const server=app.listen(0,"127.0.0.1");
   try{
