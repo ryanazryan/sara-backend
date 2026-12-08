@@ -1,4 +1,4 @@
-import { revokeDeviceBindings } from "../services/device-session.service.js";
+import { lockDeviceSession, revokeDeviceBindings } from "../services/device-session.service.js";
 import type { Request, Response } from "express";
 import type { RowDataPacket } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
@@ -116,6 +116,9 @@ export function createPasswordRecoveryHandlers(sendCode: (email: string, code: s
       const [rows] = await db.execute<User[]>(`SELECT ${userColumns} FROM Pengguna WHERE idPengguna = ? FOR UPDATE`, [res.locals.authUserId]);
       const user = rows[0];
       if (!user?.emailVerifiedAt || user.authVersion !== res.locals.authVersion || !(await verifyPassword(parsed.data.currentPassword, user.password))) return false;
+      // Recheck session under the same parent lock before changing credentials.
+      const sessionId = (res.locals.authSessionId ?? null) as string | null;
+      if (sessionId && !await lockDeviceSession(db,{userId:user.idPengguna,authVersion:user.authVersion,sessionId})) return false;
       await replacePassword(db, user, parsed.data.newPassword);
       return true;
     });

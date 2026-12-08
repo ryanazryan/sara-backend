@@ -47,21 +47,30 @@ async function findUser(email: string): Promise<UserRow | null> {
   return rows[0] ?? null;
 }
 
+// Lock the parent first, consistently with verification and password recovery.
+// Commit before external delivery. Concurrent resends cannot replace a fresh code.
 async function createAndEmailOtp(idPengguna: number, email: string): Promise<void> {
-  const staticCode = devOtpForEmail(email, process.env);
-  const code = staticCode ?? createOtp();
-  await pool.execute(
-    `INSERT INTO email_verification_codes
-     (idPengguna, codeHash, expiresAt, attempts, createdAt)
-     VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 MINUTE), 0, UTC_TIMESTAMP())
-     ON DUPLICATE KEY UPDATE
-       codeHash = VALUES(codeHash),
-       expiresAt = VALUES(expiresAt),
-       attempts = 0,
-       createdAt = UTC_TIMESTAMP()`,
-    [idPengguna, otpDigest(idPengguna, code)],
-  );
-  if (staticCode === undefined) await sendVerificationCode(email, code);
+  const db = await pool.getConnection();
+  let delivery: { code: string; send: boolean } | undefined;
+  try {
+    await db.beginTransaction();
+    const [users] = await db.execute<UserRow[]>("SELECT idPengguna,email,emailVerifiedAt FROM Pengguna WHERE idPengguna=? FOR UPDATE", [idPengguna]);
+    if (users[0] && users[0].email === email && !users[0].emailVerifiedAt) {
+      const [recent] = await db.execute<ExistsRow[]>("SELECT 1 AS existsRecently FROM email_verification_codes WHERE idPengguna=? AND createdAt > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 60 SECOND) LIMIT 1 FOR UPDATE", [idPengguna]);
+      if (!recent.length) {
+        const staticCode = devOtpForEmail(email, process.env);
+        const code = staticCode ?? createOtp();
+        await db.execute(`INSERT INTO email_verification_codes
+          (idPengguna,codeHash,expiresAt,attempts,createdAt)
+          VALUES (?,?,DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 MINUTE),0,UTC_TIMESTAMP())
+          ON DUPLICATE KEY UPDATE codeHash=VALUES(codeHash),expiresAt=VALUES(expiresAt),attempts=0,createdAt=UTC_TIMESTAMP()`, [idPengguna,otpDigest(idPengguna,code)]);
+        delivery = {code,send:staticCode===undefined};
+      }
+    }
+    await db.commit();
+  } catch (error) { await db.rollback(); throw error; }
+  finally { db.release(); }
+  if (delivery?.send) await sendVerificationCode(email,delivery.code);
 }
 
 export async function register(req: Request, res: Response): Promise<void> {
@@ -127,8 +136,9 @@ export async function login(req: Request, res: Response): Promise<void> {
   const metadata = parseDeviceMetadata(req.body);
   if (!metadata.ok) { res.status(422).json({ success: false, message: metadata.message }); return; }
   const user = await findUser(parsed.data.email);
-  if (!user || !(await verifyPassword(parsed.data.password, user.password))) {
-    res.status(401).json({ success: false, message: "Invalid email or password" });
+  const passwordValid = await verifyPassword(parsed.data.password, user?.password ?? ("scrypt$" + "0".repeat(32) + "$" + "0".repeat(128)));
+  if (!user || !passwordValid) {
+    res.status(401).json({ success: false, code: "INVALID_CREDENTIALS", message: "Invalid email or password" });
     return;
   }
   if (!user.emailVerifiedAt) {
@@ -140,7 +150,7 @@ export async function login(req: Request, res: Response): Promise<void> {
   const result = await createSession(user.idPengguna, user.authVersion, metadata.data);
   if (result.kind !== "ok") {
     if (result.kind === "limit") { res.status(409).json({ success: false, code: "SESSION_LIMIT", message: "Active session limit reached; revoke another session" }); return; }
-    res.status(401).json({ success: false, message: "Invalid email or password" }); return;
+    res.status(401).json({ success: false, code: "INVALID_CREDENTIALS", message: "Invalid email or password" }); return;
   }
   res.json({
     success: true,
@@ -163,15 +173,6 @@ export async function resendOtp(req: Request, res: Response): Promise<void> {
     res.json(generic);
     return;
   }
-  const [recent] = await pool.execute<ExistsRow[]>(
-    `SELECT 1 AS existsRecently FROM email_verification_codes
-     WHERE idPengguna = ? AND createdAt > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 60 SECOND) LIMIT 1`,
-    [user.idPengguna],
-  );
-  if (recent.length > 0) {
-    res.json(generic);
-    return;
-  }
   try {
     await createAndEmailOtp(user.idPengguna, user.email);
   } catch {
@@ -188,17 +189,21 @@ export async function verifyEmail(req: Request, res: Response): Promise<void> {
   }
   const user = await findUser(parsed.data.email);
   if (!user) {
-    res.status(400).json({ success: false, message: "Invalid or expired verification code" });
+    res.status(400).json({ success: false, code: "INVALID_VERIFICATION_OTP", message: "Invalid or expired verification code" });
     return;
   }
-  if (user.emailVerifiedAt) {
-    res.json({ success: true, message: "Email already verified" });
-    return;
-  }
-
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+    const [locked] = await connection.execute<UserRow[]>("SELECT idPengguna,emailVerifiedAt FROM Pengguna WHERE idPengguna=? FOR UPDATE", [user.idPengguna]);
+    if (!locked[0]) {
+      await connection.rollback();
+      res.status(400).json({success:false,code:"INVALID_VERIFICATION_OTP",message:"Invalid or expired verification code"}); return;
+    }
+    if (locked[0].emailVerifiedAt) {
+      await connection.commit();
+      res.json({success:true,message:"Email already verified"}); return;
+    }
     const [rows] = await connection.execute<OtpRow[]>(
       `SELECT codeHash, attempts, (expiresAt > UTC_TIMESTAMP()) AS isValid
        FROM email_verification_codes WHERE idPengguna = ? FOR UPDATE`,
@@ -207,12 +212,12 @@ export async function verifyEmail(req: Request, res: Response): Promise<void> {
     const record = rows[0];
     if (!record || record.isValid !== 1) {
       await connection.rollback();
-      res.status(400).json({ success: false, message: "Invalid or expired verification code" });
+      res.status(400).json({ success: false, code: "INVALID_VERIFICATION_OTP", message: "Invalid or expired verification code" });
       return;
     }
     if (record.attempts >= 5) {
       await connection.rollback();
-      res.status(429).json({ success: false, message: "Too many attempts. Request a new code." });
+      res.status(429).json({ success: false, code: "VERIFICATION_OTP_ATTEMPTS_EXCEEDED", message: "Too many attempts. Request a new code." });
       return;
     }
     if (!otpMatches(user.idPengguna, parsed.data.code, record.codeHash)) {
@@ -221,7 +226,7 @@ export async function verifyEmail(req: Request, res: Response): Promise<void> {
         [user.idPengguna],
       );
       await connection.commit();
-      res.status(400).json({ success: false, message: "Invalid or expired verification code" });
+      res.status(400).json({ success: false, code: "INVALID_VERIFICATION_OTP", message: "Invalid or expired verification code" });
       return;
     }
     await connection.execute(
