@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
+import { accountAuthLimiter } from "../middlewares/auth-rate-limit.middleware.js";
 import { login, me, register, resendOtp, verifyEmail } from "../controllers/auth.controller.js";
 import { forgotPassword, verifyResetOtp, resetPassword, changePassword } from "../controllers/password-recovery.controller.js";
 import { requireAuth } from "../middlewares/auth.middleware.js";
@@ -14,23 +15,23 @@ const authLimiter = rateLimit({
   limit: 20,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { success: false, message: "Too many requests. Try again later." },
+  message: { success: false, code: "AUTH_RATE_LIMITED", message: "Too many requests. Try again later." },
 });
 
-router.post("/register", authLimiter, register);
-router.post("/login", authLimiter, login);
-router.post("/verify-email", authLimiter, verifyEmail);
-router.post("/resend-otp", authLimiter, resendOtp);
-router.post("/forgot-password", authLimiter, forgotPassword);
-router.post("/verify-reset-otp", authLimiter, verifyResetOtp);
-router.post("/reset-password", authLimiter, resetPassword);
+router.post("/register", authLimiter, accountAuthLimiter(8), register);
+router.post("/login", authLimiter, accountAuthLimiter(12), login);
+router.post("/verify-email", authLimiter, accountAuthLimiter(15), verifyEmail);
+router.post("/resend-otp", authLimiter, accountAuthLimiter(5), resendOtp);
+router.post("/forgot-password", authLimiter, accountAuthLimiter(5), forgotPassword);
+router.post("/verify-reset-otp", authLimiter, accountAuthLimiter(15), verifyResetOtp);
+router.post("/reset-password", authLimiter, accountAuthLimiter(12), resetPassword);
 router.post("/change-password", requireAuth, authLimiter, changePassword);
 router.get("/me", requireAuth, me);
 router.get("/consents", requireAuth, getConsents);
 router.post("/consents", requireAuth, authLimiter, acceptConsents);
 const refreshLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false,
-  message: { success: false, message: "Too many refresh requests. Try again later." },
+  message: { success: false, code: "AUTH_RATE_LIMITED", message: "Too many refresh requests. Try again later." },
 });
 router.post("/refresh", refreshLimiter, refreshSession);
 router.post("/logout", requireAuth, logout);

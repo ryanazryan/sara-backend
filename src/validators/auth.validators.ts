@@ -51,7 +51,7 @@ export function parseLogin(value: unknown): Validation<LoginInput> {
   const input = asRecord(value);
   if (!input) return { ok: false, message: "Invalid request body" };
   const email = parseEmail(input.email);
-  if (!email || typeof input.password !== "string" || input.password.length === 0) {
+  if (!email || typeof input.password !== "string" || input.password.length === 0 || input.password.length > 72) {
     return { ok: false, message: "Invalid email or password format" };
   }
   return { ok: true, data: { email, password: input.password } };

@@ -91,11 +91,11 @@ paths:
     get:
       tags:
       - Health
-      summary: Readiness check with MySQL connectivity
+      summary: Readiness check with MySQL connectivity and migration ledger
       operationId: getApiReady
       responses:
-        '200': {"description":"MySQL is reachable","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsHealthReady"},"example":{"success":true,"status":"ready"}}}}
-        '503': {"description":"MySQL is temporarily unavailable","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsHealthNotReady"},"example":{"success":false,"status":"not_ready"}}}}
+        '200': {"description":"MySQL is reachable and migration ledger matches runtime files","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsHealthReady"},"example":{"success":true,"status":"ready"}}}}
+        '503': {"description":"MySQL or migration ledger is not ready","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsHealthNotReady"},"example":{"success":false,"status":"not_ready"}}}}
       security: []
   /api/legal:
     get:
@@ -146,6 +146,8 @@ paths:
         A 503 may mean the account and acknowledgement were committed but email delivery failed.
       operationId: postApiAuthRegister
       responses:
+        '429':
+          description: Authentication IP or email budget exceeded; retry later.
         '409':
           $ref: '#/components/responses/Conflict'
         '503':
@@ -205,6 +207,8 @@ paths:
       summary: Verify email one-time code
       operationId: postApiAuthVerifyEmail
       responses:
+        '429':
+          description: Authentication IP or email budget exceeded; retry later.
         '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsMessageSuccess"},"example":{"success":true,"message":"Email verified; you can now log in"}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -226,6 +230,8 @@ paths:
       summary: Resend email verification code
       operationId: postApiAuthResendOtp
       responses:
+        '429':
+          description: Authentication IP or email budget exceeded; retry later.
         '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsMessageSuccess"},"example":{"success":true,"message":"If this email needs verification, a code will be sent when allowed"}}}}
         '400':
           $ref: '#/components/responses/BadRequest'

@@ -1,0 +1,9 @@
+# BE-WC-50 — Authentication integration hardening
+
+No new endpoint or migration. Login, refresh, logout, OTP and recovery request/success shapes remain unchanged. Login accepts passwords up to 72 characters (registration limit). Unknown email performs a dummy scrypt to reduce timing disparity, not to guarantee indistinguishable timing. Register still returns duplicate-email 409; already-verified OTP still returns message-only 200, never a session. Reset remains OTP then single-use reset token. Resend is not configured by this patch.
+
+Additional per-normalized-email, per-operation budgets in a 15-minute window: login 12, register 8, resend and forgot 5 each, verify email and verify reset 15 each, reset 12. Existing shared IP limits remain. These are in-process, reset on restart, not a distributed or persistent limiter; attackers may intentionally exhaust an account budget. Invalid email uses only IP protection. No raw email is used as a limiter key. HTTP 429 AUTH_RATE_LIMITED; use Retry-After when present. OTP attempt limits remain separate.
+
+Verification and resend serialize via parent-user row lock before OTP record. Delivery occurs after commit; email network ordering/delivery remains outside transaction. Repeated verification returns message only. Password change rechecks session under lock (legacy access behavior retained).
+
+Readiness checks bundled migrations against schema_migrations with existing checksum and state rules. Returns existing generic 503 if unavailable/mismatched. Docker API health uses readiness, worker checks schema once before first dispatch. This is ledger validation, not full schema introspection, nor an authorization middleware: directly reachable HTTP routes are not globally blocked by readiness. Stop writers and apply migrations before deployment. No new migration beyond 0040. VPS still needs migration 0040 from PR32. Do not bypass migration gate. Real Resend delivery remains deferred.
