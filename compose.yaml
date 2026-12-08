@@ -67,6 +67,11 @@ services:
       dockerfile: Dockerfile
     environment:
       <<: *backend-env
+      LEGAL_CONSENT_MODE: ${LEGAL_CONSENT_MODE:-disabled}
+      LEGAL_TERMS_VERSION: ${LEGAL_TERMS_VERSION:-}
+      LEGAL_TERMS_URL: ${LEGAL_TERMS_URL:-}
+      LEGAL_PRIVACY_VERSION: ${LEGAL_PRIVACY_VERSION:-}
+      LEGAL_PRIVACY_URL: ${LEGAL_PRIVACY_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai}
       LLM_MODEL: ${LLM_MODEL:-gemini-3.5-flash-lite}

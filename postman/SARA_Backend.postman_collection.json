@@ -142,7 +142,7 @@
               }
             ],
             "url": "{{baseUrl}}/auth/register",
-            "description": "HTTP 201 tanpa JWT; jika email tidak terkirim mungkin 503 meskipun akun telah tersimpan. Email unik.",
+            "description": "HTTP 201 tanpa JWT; jika email tidak terkirim mungkin 503 meskipun akun telah tersimpan. Email unik. Legal fields optional in compatible mode; use published versions when enabled. See docs/REGISTRATION_CONSENT_V1.md.",
             "auth": {
               "type": "noauth"
             },
@@ -2734,6 +2734,100 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "13 · Legal Consent (manual)",
+      "description": "Use GET /legal first; set versions from published metadata. POST requires enabled mode and session JWT.",
+      "item": [
+        {
+          "name": "Legal metadata",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/legal",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Read consents",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/consents"
+          },
+          "response": []
+        },
+        {
+          "name": "Accept consents",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/consents",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"acceptedTerms\": true,\n  \"termsVersion\": \"{{termsVersion}}\",\n  \"acceptedPrivacy\": true,\n  \"privacyVersion\": \"{{privacyVersion}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Register with consent",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/register",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Postman SARA Tester\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"acceptedTerms\": true,\n  \"termsVersion\": \"{{termsVersion}}\",\n  \"acceptedPrivacy\": true,\n  \"privacyVersion\": \"{{privacyVersion}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "variable": [
@@ -2755,6 +2849,16 @@
     {
       "key": "suggestionId",
       "value": ""
+    },
+    {
+      "key": "termsVersion",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "privacyVersion",
+      "value": "",
+      "type": "string"
     }
   ]
 }

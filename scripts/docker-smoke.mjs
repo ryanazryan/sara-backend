@@ -18,6 +18,8 @@ try {
   if (live.status !== 200 || live.payload?.success !== true) throw new Error(`health: ${live.status}`);
   const ready = await request("/api/ready");
   if (ready.status !== 200 || ready.payload?.status !== "ready") throw new Error(`readiness: ${ready.status}`);
+  const legal = await request("/api/legal");
+  if (legal.status !== 200 || legal.payload?.success !== true || !["disabled","optional","required"].includes(legal.payload?.data?.mode)) throw Error("legal metadata unavailable");
   const protectedRoute = await request("/api/auth/me");
   if (protectedRoute.status !== 401 || protectedRoute.payload?.success !== false) {
     throw new Error(`auth boundary: expected 401, received ${protectedRoute.status}`);
@@ -25,7 +27,7 @@ try {
   const docs = await fetch(new URL("/api", url.origin), { headers: { Accept: "text/html" }, signal: AbortSignal.timeout(8000) });
   const html = await docs.text();
   const operations = (html.match(/ data-operation data-key=/g) ?? []).length;
-  if (docs.status !== 200 || !docs.headers.get("content-type")?.includes("text/html") || operations < 67 || !html.includes('data-key="GET /api/dashboard/overview"')) throw Error("API reference is missing from Docker runtime");
+  if (docs.status !== 200 || !docs.headers.get("content-type")?.includes("text/html") || operations < 70 || !html.includes('data-key="GET /api/dashboard/overview"')) throw Error("API reference is missing from Docker runtime");
   console.log("PASS Docker smoke: public health/readiness, auth boundary and HTML API reference (" + operations + " operations)");
 } catch (error) {
   console.error("FAIL Docker smoke:", error instanceof Error ? error.message : error);

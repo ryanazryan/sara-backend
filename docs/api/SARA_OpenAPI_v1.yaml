@@ -97,13 +97,59 @@ paths:
         '200': {"description":"MySQL is reachable","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsHealthReady"},"example":{"success":true,"status":"ready"}}}}
         '503': {"description":"MySQL is temporarily unavailable","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsHealthNotReady"},"example":{"success":false,"status":"not_ready"}}}}
       security: []
+  /api/legal:
+    get:
+      tags: [Authentication]
+      summary: Read current published legal metadata
+      operationId: getLegalMetadata
+      security: []
+      responses:
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LegalMetadataEnvelope"}}}}
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/auth/consents:
+    get:
+      tags: [Authentication]
+      summary: Read current legal acknowledgement status
+      operationId: getAuthConsents
+      responses:
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LegalConsentEnvelope"}}}}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      tags: [Authentication]
+      summary: Acknowledge current legal documents
+      operationId: postAuthConsents
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/LegalConsentInput"}}}}
+      responses:
+        '200': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/LegalConsentEnvelope"}}}}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          description: Rate limit exceeded
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/auth/register:
     post:
       tags:
       - Authentication
       summary: Register and request email verification
+      description: >-
+        Legal acknowledgement fields are optional in disabled/optional mode, but required in required mode.
+        When supplied both flags must be true and versions must match GET /api/legal. Disabled mode rejects supplied acknowledgement.
+        A 503 may mean the account and acknowledgement were committed but email delivery failed.
       operationId: postApiAuthRegister
       responses:
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          description: Account created but email delivery failed
         '201': {"description":"Success","content":{"application/json":{"schema":{"$ref":"#/components/schemas/DocsMessageSuccess"},"example":{"success":true,"message":"Registration successful; verify your email with the OTP"}}}}
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -2139,6 +2185,9 @@ components:
             expiresIn:
               type: integer
               enum: [600]
+    LegalMetadataEnvelope: {"type":"object","required":["success","data"],"properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","required":["mode","terms","privacy"],"properties":{"mode":{"type":"string","enum":["disabled","optional","required"]},"terms":{"type":"object","nullable":true,"required":["version","url"],"properties":{"version":{"type":"string"},"url":{"type":"string","format":"uri"}}},"privacy":{"type":"object","nullable":true,"required":["version","url"],"properties":{"version":{"type":"string"},"url":{"type":"string","format":"uri"}}}}}}}
+    LegalConsentEnvelope: {"type":"object","required":["success","data"],"properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","required":["mode","terms","privacy","currentAccepted"],"properties":{"mode":{"type":"string","enum":["disabled","optional","required"]},"terms":{"type":"object","nullable":true,"required":["version","url","acceptedAt"],"properties":{"version":{"type":"string"},"url":{"type":"string","format":"uri"},"acceptedAt":{"type":"string","format":"date-time","nullable":true}}},"privacy":{"type":"object","nullable":true,"required":["version","url","acceptedAt"],"properties":{"version":{"type":"string"},"url":{"type":"string","format":"uri"},"acceptedAt":{"type":"string","format":"date-time","nullable":true}}},"currentAccepted":{"type":"boolean"}}}}}
+    LegalConsentInput: {"type":"object","required":["acceptedTerms","termsVersion","acceptedPrivacy","privacyVersion"],"additionalProperties":false,"properties":{"acceptedTerms":{"type":"boolean","enum":[true]},"termsVersion":{"type":"string","maxLength":64,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},"acceptedPrivacy":{"type":"boolean","enum":[true]},"privacyVersion":{"type":"string","maxLength":64,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}}}
     AuthRegister:
       type: object
       required:
@@ -2157,6 +2206,10 @@ components:
         confirmPassword:
           type: string
           format: password
+        acceptedTerms: {"type":"boolean","enum":[true]}
+        termsVersion: {"type":"string","maxLength":64,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+        acceptedPrivacy: {"type":"boolean","enum":[true]}
+        privacyVersion: {"type":"string","maxLength":64,"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
     AuthLogin:
       type: object
       required:
