@@ -2,6 +2,9 @@ import type { Request, Response } from "express";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import pool from "../config/database.js";
 import { devOtpForEmail } from "../config/dev-otp.js";
+import { readLegalConfig } from "../config/legal-consent.js";
+import { parseConsent } from "../validators/legal-consent.validators.js";
+import { recordLegalConsent } from "../services/legal-consent.service.js";
 import {
   createOtp,
   hashPassword,
@@ -67,6 +70,9 @@ export async function register(req: Request, res: Response): Promise<void> {
     res.status(422).json({ success: false, message: parsed.message });
     return;
   }
+  const config = readLegalConfig();
+  const consent = parseConsent(req.body, config, true);
+  if (!consent.ok) { res.status(consent.status).json({success:false,code:consent.code,message:consent.message}); return; }
   const { fullName, email, password } = parsed.data;
   if (await findUser(email)) {
     res.status(409).json({ success: false, message: "Email already registered" });
@@ -75,12 +81,18 @@ export async function register(req: Request, res: Response): Promise<void> {
 
   let idPengguna: number;
   try {
-    const [result] = await pool.execute<ResultSetHeader>(
-      `INSERT INTO Pengguna (nama, email, password, tanggalDaftar)
-       VALUES (?, ?, ?, CURRENT_DATE())`,
-      [fullName, email, await hashPassword(password)],
-    );
-    idPengguna = result.insertId;
+    const passwordHash = await hashPassword(password);
+    const db = await pool.getConnection();
+    try {
+      await db.beginTransaction();
+      const [result] = await db.execute<ResultSetHeader>(
+        `INSERT INTO Pengguna (nama, email, password, tanggalDaftar)
+         VALUES (?, ?, ?, CURRENT_DATE())`, [fullName, email, passwordHash]);
+      idPengguna = result.insertId;
+      if (consent.data && config.mode !== "disabled") await recordLegalConsent(db,idPengguna,config);
+      await db.commit();
+    } catch (error) { await db.rollback(); throw error; }
+    finally { db.release(); }
   } catch (error: unknown) {
     if (error && typeof error === "object" && "code" in error && error.code === "ER_DUP_ENTRY") {
       res.status(409).json({ success: false, message: "Email already registered" });

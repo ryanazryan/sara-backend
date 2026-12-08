@@ -6,6 +6,8 @@ import { requireAuth } from "../middlewares/auth.middleware.js";
 import { refreshSession, readSessions, logout, logoutAll, deleteSession } from "../controllers/session.controller.js";
 import { updateProfile, readPhotoBody, uploadProfilePhoto, readProfilePhoto, deleteProfilePhoto } from "../controllers/profile.controller.js";
 
+import { getConsents, acceptConsents } from "../controllers/legal-consent.controller.js";
+
 const router = Router();
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -24,6 +26,8 @@ router.post("/verify-reset-otp", authLimiter, verifyResetOtp);
 router.post("/reset-password", authLimiter, resetPassword);
 router.post("/change-password", requireAuth, authLimiter, changePassword);
 router.get("/me", requireAuth, me);
+router.get("/consents", requireAuth, getConsents);
+router.post("/consents", requireAuth, authLimiter, acceptConsents);
 const refreshLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false,
   message: { success: false, message: "Too many refresh requests. Try again later." },
