@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { readVoiceAudio, transcribeVoiceAudio } from "../controllers/voice.controller.js";
 import { rateLimit } from "express-rate-limit";
 import { requireAuth } from "../middlewares/auth.middleware.js";
 import { parseNaturalLanguage, readInterpretation, confirmInterpretation, readInterpretationConflicts } from "../controllers/nlp.controller.js";
@@ -15,6 +16,10 @@ const accountParseLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10,
   keyGenerator: (_req, res) => "user:" + String(res.locals.authUserId),
   standardHeaders: true, legacyHeaders: false,
   message: { success: false, message: "Too many NLP requests. Try again later." } });
+const voiceIpLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHeaders: true, legacyHeaders: false, message: { success: false, code: "VOICE_RATE_LIMITED", message: "Too many voice requests" } });
+const voiceAccountLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 10, keyGenerator: (_req,res)=>"voice:"+String(res.locals.authUserId), standardHeaders: true, legacyHeaders: false, message: { success: false, code: "VOICE_RATE_LIMITED", message: "Too many voice requests" } });
+const voiceGlobalLimiter = rateLimit({ windowMs: 60_000, limit: 15, keyGenerator: ()=>"voice-global", standardHeaders: true, legacyHeaders: false, message: { success: false, code: "VOICE_RATE_LIMITED", message: "Voice service busy" } });
+router.post("/audio/transcribe", voiceIpLimiter, voiceAccountLimiter, voiceGlobalLimiter, readVoiceAudio, transcribeVoiceAudio);
 router.post("/parse", parseLimiter, accountParseLimiter, parseNaturalLanguage);
 router.get("/interpretations/:id", readInterpretation);
 router.post("/interpretations/:id/confirm", parseLimiter, confirmInterpretation);
