@@ -9,6 +9,8 @@ import { updateProfile, readPhotoBody, uploadProfilePhoto, readProfilePhoto, del
 
 import { getConsents, acceptConsents } from "../controllers/legal-consent.controller.js";
 
+import { totpStatus, totpSetup, totpEnable, totpVerify, totpDisable, totpRegenerate } from "../controllers/totp.controller.js";
+
 const router = Router();
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -26,6 +28,14 @@ router.post("/forgot-password", authLimiter, accountAuthLimiter(5), forgotPasswo
 router.post("/verify-reset-otp", authLimiter, accountAuthLimiter(15), verifyResetOtp);
 router.post("/reset-password", authLimiter, accountAuthLimiter(12), resetPassword);
 router.post("/change-password", requireAuth, authLimiter, changePassword);
+const mfaLimiter = rateLimit({windowMs:15*60*1000,limit:40,standardHeaders:true,legacyHeaders:false,message:{success:false,code:"MFA_RATE_LIMITED",message:"Too many factor requests. Try again later."}});
+const mfaAccountLimiter = rateLimit({windowMs:15*60*1000,limit:15,standardHeaders:true,legacyHeaders:false,keyGenerator:(_req,res)=>"mfa-user:"+String(res.locals.authUserId),message:{success:false,code:"MFA_RATE_LIMITED",message:"Too many factor requests. Try again later."}});
+router.get("/2fa/status", requireAuth, totpStatus);
+router.post("/2fa/setup", requireAuth, mfaLimiter, mfaAccountLimiter, totpSetup);
+router.post("/2fa/enable", requireAuth, mfaLimiter, mfaAccountLimiter, totpEnable);
+router.post("/2fa/verify", mfaLimiter, totpVerify);
+router.post("/2fa/disable", requireAuth, mfaLimiter, mfaAccountLimiter, totpDisable);
+router.post("/2fa/recovery-codes/regenerate", requireAuth, mfaLimiter, mfaAccountLimiter, totpRegenerate);
 router.get("/me", requireAuth, me);
 router.get("/consents", requireAuth, getConsents);
 router.post("/consents", requireAuth, authLimiter, acceptConsents);

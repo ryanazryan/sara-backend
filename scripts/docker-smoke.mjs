@@ -27,7 +27,7 @@ try {
   const docs = await fetch(new URL("/api", url.origin), { headers: { Accept: "text/html" }, signal: AbortSignal.timeout(8000) });
   const html = await docs.text();
   const operations = (html.match(/ data-operation data-key=/g) ?? []).length;
-  if (docs.status !== 200 || !docs.headers.get("content-type")?.includes("text/html") || operations < 71 || !html.includes('data-key="GET /api/dashboard/overview"')) throw Error("API reference is missing from Docker runtime");
+  if (docs.status !== 200 || !docs.headers.get("content-type")?.includes("text/html") || operations < 77 || !html.includes('data-key="GET /api/dashboard/overview"')) throw Error("API reference is missing from Docker runtime");
   console.log("PASS Docker smoke: public health/readiness, auth boundary and HTML API reference (" + operations + " operations)");
 } catch (error) {
   console.error("FAIL Docker smoke:", error instanceof Error ? error.message : error);

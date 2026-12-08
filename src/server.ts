@@ -3,11 +3,13 @@ import app from "./app.js";
 import pool from "./config/database.js";
 import { assertProductionSecurityConfig } from "./config/http-security.js";
 import { readDevOtp } from "./config/dev-otp.js";
+import { encryptionKey } from "./services/totp-crypto.js";
 import { readLegalConfig } from "./config/legal-consent.js";
 import { writeLog } from "./utils/structured-logger.js";
 
 assertProductionSecurityConfig(process.env);
 readLegalConfig(process.env);
+encryptionKey(); // Fail startup on an invalid configured MFA key.
 const PORT = Number(process.env.PORT) || 3000;
 const devOtpEnabled = readDevOtp(process.env) !== undefined;
 const onListening = () => {
