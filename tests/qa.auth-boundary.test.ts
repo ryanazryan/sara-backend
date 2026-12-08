@@ -55,6 +55,8 @@ const protectedRequests: ReadonlyArray<readonly [string, string]> = [
   ["PATCH", "/api/notifications/inbox/1/read"],
   ["POST", "/api/notifications/inbox/read-all"],
   ["POST", "/api/ai/audio/transcribe"],
+  ["POST", "/api/ai/image/extract"],
+  ["POST", "/api/ai/document/extract"],
   ["POST", "/api/ai/parse"],
   ["GET", "/api/ai/interpretations/00000000-0000-4000-8000-000000000001/conflicts"],
   ["POST", "/api/ai/conversations"],

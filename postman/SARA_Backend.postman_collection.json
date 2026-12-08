@@ -3127,6 +3127,62 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "17 · Image and PDF input (manual)",
+      "description": "Synthetic files only until privacy and operational rollout review. Review extracted text before planning. Requires enabled multimodal provider.",
+      "item": [
+        {
+          "name": "Extract image text",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "image/png"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            },
+            "url": "{{baseUrl}}/ai/image/extract",
+            "description": "Choose a synthetic raw file up to 5 MiB. For JPEG or WebP change Content-Type to match. Review result; no activity creation."
+          },
+          "response": []
+        },
+        {
+          "name": "Extract PDF text",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/pdf"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            },
+            "url": "{{baseUrl}}/ai/document/extract",
+            "description": "Choose a synthetic PDF up to 5 MiB. Review result; no activity creation."
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "variable": [
