@@ -1314,6 +1314,25 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
   # SARA_NLP_CONTRACT_V3
+  /api/ai/audio/transcribe:
+    post:
+      tags: [NLP]
+      summary: Transcribe a short Indonesian voice recording
+      description: Authenticated voice-to-text only. Requires enabled Groq integration. Send raw RIFF WAV PCM 16-bit mono 16 kHz, 1-60 seconds, maximum 2 MiB. Review and edit transcript before submitting to existing planner (4-500 characters). No automatic activity or audio persistence in SARA. External provider processing applies.
+      operationId: postApiAiAudioTranscribe
+      requestBody:
+        required: true
+        content:
+          audio/wav:
+            schema: {type: string, format: binary}
+      responses:
+        '200': {"description":"Transcript","content":{"application/json":{"schema":{"type":"object","required":["success","data"],"properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","required":["text","language","durationSeconds","fitsPlanner"],"properties":{"text":{"type":"string","maxLength":2000},"language":{"type":"string","enum":["id"]},"durationSeconds":{"type":"number","minimum":1,"maximum":60},"fitsPlanner":{"type":"boolean","description":"Transcript length is compatible with planner input; intent still needs validation"}}}}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {description: Audio exceeds 2 MiB}
+        '415': {description: Unsupported media type or encoding}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {description: Local or upstream quota/concurrency limit}
+        '503': {description: Feature disabled or provider unavailable}
   /api/ai/parse:
     post:
       tags:

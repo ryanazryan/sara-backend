@@ -2828,6 +2828,36 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "15 · Voice input (manual)",
+      "item": [
+        {
+          "name": "Transcribe WAV voice recording",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "audio/wav"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            },
+            "url": "{{baseUrl}}/ai/audio/transcribe",
+            "description": "Choose a 1–60 second 16 kHz mono 16-bit PCM WAV. Requires enabled voice provider. Review transcript before using NLP."
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "variable": [
