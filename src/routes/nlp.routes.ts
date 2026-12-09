@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { parseBatch, readBatch, confirmBatch } from "../controllers/nlp-batch.controller.js";
 import { readMedia, extractUploadedMedia } from "../controllers/multimodal.controller.js";
 import { readVoiceAudio, transcribeVoiceAudio } from "../controllers/voice.controller.js";
 import { rateLimit } from "express-rate-limit";
@@ -26,6 +27,11 @@ const mediaAccountLimiter = rateLimit({windowMs:15*60_000,limit:5,keyGenerator:(
 const mediaGlobalLimiter = rateLimit({windowMs:60_000,limit:10,keyGenerator:()=>"media-global",standardHeaders:true,legacyHeaders:false,message:{success:false,code:"MEDIA_RATE_LIMITED",message:"Media service busy"}});
 router.post("/image/extract",mediaIpLimiter,mediaAccountLimiter,mediaGlobalLimiter,readMedia("IMAGE"),extractUploadedMedia);
 router.post("/document/extract",mediaIpLimiter,mediaAccountLimiter,mediaGlobalLimiter,readMedia("DOCUMENT"),extractUploadedMedia);
+// Batch parse shares existing NLP budgets and also has a separate account cap.
+const batchAccountLimiter = rateLimit({windowMs:15*60_000,limit:5,keyGenerator:(_req,res)=>"batch:"+String(res.locals.authUserId),standardHeaders:true,legacyHeaders:false,message:{success:false,code:"BATCH_RATE_LIMITED",message:"Too many batch requests"}});
+router.post("/batch/parse", parseLimiter, accountParseLimiter, batchAccountLimiter, parseBatch);
+router.get("/batch/interpretations/:id", parseLimiter, readBatch);
+router.post("/batch/interpretations/:id/confirm", parseLimiter, confirmBatch);
 router.post("/parse", parseLimiter, accountParseLimiter, parseNaturalLanguage);
 router.get("/interpretations/:id", readInterpretation);
 router.post("/interpretations/:id/confirm", parseLimiter, confirmInterpretation);

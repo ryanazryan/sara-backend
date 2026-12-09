@@ -3183,6 +3183,106 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "18 · AI Multi-Activity Parsing (manual)",
+      "description": "Synthetic inputs only in development. Review preview before explicit confirmation; choose and correct intended items. Confirm consumes selected batch.",
+      "item": [
+        {
+          "name": "Create batch preview",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/ai/batch/parse",
+            "description": "Requires NLP_BATCH_ENABLED=true and configured Gemini. Saves only a preview; examine each item and conflicts.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Buat jadwal besok kuliah jam 8 pagi; rapat jam 1 siang; belajar jam 7 malam\",\n  \"timeZone\": \"Asia/Makassar\",\n  \"locale\": \"id-ID\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "  const r = pm.response.json();",
+                  "  if (r.success && r.data?.id) {",
+                  "    pm.collectionVariables.set('batchInterpretationId', r.data.id);",
+                  "    pm.collectionVariables.set('batchItemId', r.data.activities[0].itemId);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read batch preview",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/ai/batch/interpretations/{{batchInterpretationId}}",
+            "description": "Review state, dates, issues and conflicts before selecting items."
+          },
+          "response": []
+        },
+        {
+          "name": "Confirm one selected item (manual)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/ai/batch/interpretations/{{batchInterpretationId}}/confirm",
+            "description": "Writes the selected activity only. Manually edit item IDs/overrides after review. Repeat exactly for idempotent replay; unselected items are not saved.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"itemId\": \"{{batchItemId}}\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "variable": [
