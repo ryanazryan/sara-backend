@@ -3283,6 +3283,58 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "19 · Notification Preferences",
+      "description": "Account-level settings; use synthetic test users. PATCH is a partial update.",
+      "item": [
+        {
+          "name": "Read notification preferences",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/notifications/preferences",
+            "description": "Reads effective preferences without creating a row."
+          },
+          "response": []
+        },
+        {
+          "name": "Update notification preferences (manual)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/notifications/preferences",
+            "description": "Updates only supplied fields; quiet hours defer push but do not suppress inbox.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"quietHoursEnabled\": true,\n  \"quietHoursStart\": \"22:00\",\n  \"quietHoursEnd\": \"07:00\",\n  \"timeZone\": \"Asia/Makassar\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "variable": [

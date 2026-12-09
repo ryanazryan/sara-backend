@@ -1293,6 +1293,33 @@ paths:
         schema:
           type: string
         description: Owned resource ID (integer or UUID, depending on module)
+  /api/notifications/preferences:
+    get:
+      tags: [Notifications]
+      summary: Read account notification preferences
+      description: "Returns effective defaults without creating a row."
+      operationId: getApiNotificationsPreferences
+      responses:
+        '200': {"description":"Effective account preferences","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","properties":{"pushEnabled":{"type":"boolean","default":true},"activityRemindersEnabled":{"type":"boolean","default":true},"quietHoursEnabled":{"type":"boolean","default":false},"quietHoursStart":{"type":"string","pattern":"^(?:[01]\\d|2[0-3]):[0-5]\\d$","default":"22:00"},"quietHoursEnd":{"type":"string","pattern":"^(?:[01]\\d|2[0-3]):[0-5]\\d$","default":"07:00"},"timeZone":{"type":"string","nullable":true,"minLength":3,"maxLength":80,"description":"Runtime-supported named IANA timezone; required when quiet hours are enabled."}},"required":["pushEnabled","activityRemindersEnabled","quietHoursEnabled","quietHoursStart","quietHoursEnd","timeZone"],"additionalProperties":false}},"required":["success","data"]}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    patch:
+      tags: [Notifications]
+      summary: Update account notification preferences
+      description: "Non-empty partial update; omitted fields retained. Quiet hours require a timezone and unequal start/end. Controls push delivery only; inbox and reminders remain available."
+      operationId: patchApiNotificationsPreferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type":"object","properties":{"pushEnabled":{"type":"boolean"},"activityRemindersEnabled":{"type":"boolean"},"quietHoursEnabled":{"type":"boolean"},"quietHoursStart":{"type":"string","pattern":"^(?:[01]\\d|2[0-3]):[0-5]\\d$"},"quietHoursEnd":{"type":"string","pattern":"^(?:[01]\\d|2[0-3]):[0-5]\\d$"},"timeZone":{"type":"string","nullable":true,"minLength":3,"maxLength":80,"description":"Runtime-supported named IANA timezone; required when quiet hours are enabled."}},"minProperties":1,"additionalProperties":false}
+            example: {"quietHoursEnabled":true,"quietHoursStart":"22:00","quietHoursEnd":"07:00","timeZone":"Asia/Makassar"}
+      responses:
+        '200': {"description":"Effective account preferences","content":{"application/json":{"schema":{"type":"object","properties":{"success":{"type":"boolean","enum":[true]},"data":{"type":"object","properties":{"pushEnabled":{"type":"boolean","default":true},"activityRemindersEnabled":{"type":"boolean","default":true},"quietHoursEnabled":{"type":"boolean","default":false},"quietHoursStart":{"type":"string","pattern":"^(?:[01]\\d|2[0-3]):[0-5]\\d$","default":"22:00"},"quietHoursEnd":{"type":"string","pattern":"^(?:[01]\\d|2[0-3]):[0-5]\\d$","default":"07:00"},"timeZone":{"type":"string","nullable":true,"minLength":3,"maxLength":80,"description":"Runtime-supported named IANA timezone; required when quiet hours are enabled."}},"required":["pushEnabled","activityRemindersEnabled","quietHoursEnabled","quietHoursStart","quietHoursEnd","timeZone"],"additionalProperties":false}},"required":["success","data"]}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/ServerError'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
   /api/notifications:
     get:
       tags:

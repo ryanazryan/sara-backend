@@ -1,10 +1,13 @@
 import { Router } from "express";
 import { requireAuth } from "../middlewares/auth.middleware.js";
 import { listNotifications } from "../controllers/notification.controller.js";
+import { getNotificationPreferences, patchNotificationPreferences } from "../controllers/notification-preferences.controller.js";
 import { listInbox, markInboxRead, markAllInboxRead } from "../controllers/inbox.controller.js";
 const router = Router();
 router.use(requireAuth);
 router.get("/", listNotifications);
+router.get("/preferences", getNotificationPreferences);
+router.patch("/preferences", patchNotificationPreferences);
 router.get("/inbox", listInbox);
 router.patch("/inbox/:id/read", markInboxRead);
 router.post("/inbox/read-all", markAllInboxRead);
