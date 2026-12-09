@@ -50,6 +50,8 @@ const protectedRequests: ReadonlyArray<readonly [string, string]> = [
   ["PATCH", "/api/devices/1"],
   ["DELETE", "/api/devices/1"],
   ["GET", "/api/notifications"],
+  ["GET", "/api/notifications/preferences"],
+  ["PATCH", "/api/notifications/preferences"],
   ["GET", "/api/dashboard/overview"],
   ["GET", "/api/notifications/inbox"],
   ["PATCH", "/api/notifications/inbox/1/read"],

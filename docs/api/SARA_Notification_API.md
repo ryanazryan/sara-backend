@@ -27,6 +27,10 @@ Status: 401 for missing/invalid JWT, 404 for not-owned active device, 422 for in
 
 **ACCEPTED means the FCM HTTP API accepted the message. It does not prove reception or display on the device.** Receipt/read-tracking requires a separate client feature.
 
+## Preferences
+
+See [Notification Preferences V1](../NOTIFICATION_PREFERENCES_V1.md) for `GET/PATCH /api/notifications/preferences`, account toggles, quiet hours and dispatch behavior. No preference row preserves previous defaults.
+
 ## Worker
 
 Run exactly one **notification worker process per deployment replica** or use multiple workers with MySQL row claims. `notifications:run` executes one scheduler/dispatcher cycle; `notifications:worker` polls every `NOTIFICATION_POLL_MS` (default 10000, min 1000, max 60000). It calls the existing reminder scheduler itself; a separate `reminders:worker` is not required when the notification worker is active.
