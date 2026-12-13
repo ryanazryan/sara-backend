@@ -1681,6 +1681,111 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/NlpConfirm'
+  /api/ai/conversation:
+    post:
+      tags:
+      - NLP
+      summary: Unified conversation turn endpoint for message and confirm actions
+      description: >-
+        Handles message turns (create, revise, or chat/clarification) and explicit draft confirmation
+        with versioned drafts, server-side routing/conflict checks, and idempotency via clientTurnId.
+      operationId: postApiAiConversation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - clientTurnId
+              - action
+              properties:
+                conversationId:
+                  type: string
+                  format: uuid
+                  nullable: true
+                clientTurnId:
+                  type: string
+                action:
+                  type: string
+                  enum:
+                  - message
+                  - confirm
+                text:
+                  type: string
+                timeZone:
+                  type: string
+                locale:
+                  type: string
+                confirmation:
+                  type: object
+      responses:
+        '200':
+          description: Conversation turn processed (including idempotent replay)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - success
+                - data
+                properties:
+                  success:
+                    type: boolean
+                    enum: [true]
+                  data:
+                    type: object
+                    required:
+                    - conversationId
+                    - turnId
+                    - reply
+                    - status
+                    - draft
+                    - items
+                    - saved
+                    - serverTime
+                    - replayed
+                    properties:
+                      conversationId:
+                        type: string
+                        format: uuid
+                      turnId:
+                        type: string
+                        format: uuid
+                      reply:
+                        type: string
+                      status:
+                        type: string
+                      draft:
+                        type: object
+                        nullable: true
+                      items:
+                        type: array
+                        items:
+                          type: object
+                      saved:
+                        type: array
+                        items:
+                          type: object
+                      serverTime:
+                        type: string
+                        format: date-time
+                      replayed:
+                        type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          description: Rate limit exceeded
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/ai/conversations:
     post:
       tags: [NLP]
