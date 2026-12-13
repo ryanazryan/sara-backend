@@ -10,13 +10,18 @@ import { parseConversationCreate,parseConversationMessage,parseConversationRevis
 import { validInterpretationId } from "../validators/nlp.validators.js";
 import { parsePagination } from "../validators/activity.validators.js";
 import { findConflictingActivities } from "./nlp.controller.js";
+import { interpretConversationTurnWithLLM } from "../services/nlp.service.js";
+import { parseConversationTurnRequest } from "../validators/conversation-turn.validators.js";
+import { executeConversationTurn } from "../services/conversation-turn.service.js";
+import type { TurnRuntimeDeps } from "../services/conversation-turn.service.js";
+import type { BusyActivity } from "../services/conversation-draft.service.js";
 const MAX_THREADS=100, MAX_MESSAGES=100;
-const owner=(res:Response)=>res.locals.authUserId as number;
+const owner=(res:Response)=>{const v=Number(res.locals?.authUserId);if(!Number.isSafeInteger(v)||v<=0)fail(401,"UNAUTHORIZED","Authentication required");return v;};
 const json=<T>(v:unknown):T=>typeof v==="string"?JSON.parse(v) as T:v as T;
 const sqlDate=(s:string)=>s.slice(0,19).replace("T"," ");
 class ThreadError extends Error { constructor(public status:number,public code:string,message:string){super(message);} }
 const fail=(status:number,code:string,message:string):never=>{throw new ThreadError(status,code,message);};
-async function respond(res:Response,fn:()=>Promise<void>):Promise<void>{try{await fn();}catch(e){if(e instanceof ThreadError){res.status(e.status).json({success:false,code:e.code,message:e.message});return;}throw e;}}
+async function respond(res:Response,fn:()=>Promise<void>):Promise<void>{try{await fn();}catch(e){if(e instanceof ThreadError){res.status(e.status).json({success:false,code:e.code,message:e.message});return;}const errObj=e as {statusCode?:unknown;code?:unknown;message?:unknown};if(typeof errObj?.statusCode==="number"){res.status(errObj.statusCode).json({success:false,code:typeof errObj.code==="string"?errObj.code:"CONFLICT",message:errObj instanceof Error?errObj.message:String(errObj.message??"Request failed")});return;}throw e;}}
 async function transaction<T>(id:number,fn:(db:PoolConnection)=>Promise<T>):Promise<T>{
   const db=await pool.getConnection();
   try{await db.beginTransaction();if(!await lockScheduleOwner(db,id))fail(401,"INVALID_ACCOUNT","Invalid account");const result=await fn(db);await db.commit();return result;}catch(e){await db.rollback();throw e;}finally{db.release();}
@@ -56,7 +61,7 @@ export async function appendConversationMessage(req:Request,res:Response):Promis
   const uid=owner(res),id=validId(req.params.id),initial=await thread(id,uid),p=parseConversationMessage(req.body,initial.timeZone);
   if(!p.ok)return fail(422,"INVALID_INPUT",p.message);expect(initial,p.data.expectedInterpretationId);
   const before=await current(initial,uid);let parsed;
-  try{parsed=await interpretIndonesianWithLLM(p.data.input.text,initial.timeZone);}catch(e){if(e instanceof NlpProviderError)return fail(503,"NLP_UNAVAILABLE","AI parser service is temporarily unavailable");throw e;}
+  try{parsed=await interpretIndonesianWithLLM(p.data.input.text,initial.timeZone);}catch(e){if(!(e instanceof NlpProviderError))throw e;}
   if(!parsed)return fail(422,"INTENT_UNSUPPORTED","Use a complete activity command or structured revision");
   const draft:RevisedDraft={...parsed,structuredDraft:{...parsed.structuredDraft,...(p.data.input.catatan===undefined?{}:{catatan:p.data.input.catatan})}};
   const data=await transaction(uid,async db=>{const t=await thread(id,uid,db);expect(t,p.data.expectedInterpretationId);const old=await current(t,uid,db);if(old?.state!==before?.state)fail(409,"STALE_DRAFT","Draft state changed; reload");return persist(db,t,uid,old,draft,{type:"COMMAND",text:p.data.input.text,...(p.data.input.catatan===undefined?{}:{catatan:p.data.input.catatan})},parsed.referenceAt);});res.status(201).json({success:true,data});
@@ -66,3 +71,57 @@ export async function reviseConversation(req:Request,res:Response):Promise<void>
   const data=await transaction(uid,async db=>{const t=await thread(id,uid,db);expect(t,p.data.expectedInterpretationId);const old=await current(t,uid,db);if(!old||old.state==="CONFIRMED"||old.supersededAt||Date.parse(old.expiresAt)<=Date.now())return fail(409,"DRAFT_NOT_EDITABLE","Start a new command");let draft;try{draft=reviseDraft(json<ConversationDraft>(old.structuredDraft),json<string[]>(old.missingFields),p.data.overrides);}catch(e){return fail(422,"INVALID_REVISION",e instanceof Error?e.message:"Invalid revision");}return persist(db,t,uid,old,draft,{type:"REVISION",overrides:p.data.overrides});});res.status(201).json({success:true,data});
 });}
 export async function deleteConversation(req:Request,res:Response):Promise<void>{await respond(res,async()=>{const uid=owner(res),id=validId(req.params.id);await transaction(uid,async db=>{const t=await thread(id,uid,db);await supersede(db,uid,await current(t,uid,db));await db.execute("DELETE FROM ai_conversations WHERE idConversation=? AND idPengguna=?",[id,uid]);});res.status(204).end();});}
+export async function handleConversationTurn(req:Request,res:Response):Promise<void>{await respond(res,async()=>{
+  const p=parseConversationTurnRequest(req.body);if(!p.ok)return fail(422,"INVALID_INPUT",p.message);
+  const uid=owner(res);
+  const deps:TurnRuntimeDeps={
+    withTransaction:async(fn)=>transaction(uid,fn),
+    lockScheduleOwner:async(conn,userId)=>{const ok=await lockScheduleOwner(conn,userId);if(!ok)fail(401,"INVALID_ACCOUNT","Invalid account");},
+    callBoundedTurnLlm:async({timeZone,referenceNowIso,recentMessages,activeDraft,userText,attachmentSummaries})=>{
+      const combinedText=attachmentSummaries.length
+        ? `${userText}\n\nLampiran:\n${attachmentSummaries.join("\n")}`
+        :userText;
+      for(let attempt=0;attempt<2;attempt++){
+        try{
+          const turnEnvelope=await interpretConversationTurnWithLLM({
+            userText:combinedText,
+            timeZone,
+            referenceNowIso,
+            recentMessages,
+            activeDraft,
+          });
+          if(turnEnvelope)return turnEnvelope;
+          break;
+        }catch(e){
+          if(e instanceof NlpProviderError){
+            if(attempt===0){await new Promise((r)=>setTimeout(r,300));continue;}
+            return fail(503,"NLP_UNAVAILABLE","AI parser service is temporarily unavailable");
+          }
+          throw e;
+        }
+      }
+      const interpreted=await interpretIndonesianWithLLM(userText,timeZone,new Date(referenceNowIso));
+      if(!interpreted)return {reply:"Pesan diterima. Silakan perjelas jadwal atau aktivitas yang ingin dibuat atau diubah.",intent:"chat",draftPatch:null,newDraft:null};
+      const isRevision=Boolean(activeDraft&&activeDraft.state!=="CONFIRMED");
+      return {
+        reply:interpreted.state==="READY"?`Draft jadwal "${interpreted.structuredDraft.namaAktivitas}" siap dikonfirmasi.`:`Mohon lengkapi detail berikut: ${interpreted.missingFields.join(", ")}.`,
+        intent:isRevision?"revise":"create",
+        draftPatch:isRevision?{namaAktivitas:interpreted.structuredDraft.namaAktivitas,waktuMulai:interpreted.structuredDraft.waktuMulai,reminderTriggerAt:interpreted.structuredDraft.reminderTriggerAt,idKegiatan:interpreted.structuredDraft.idKegiatan,catatan:interpreted.structuredDraft.catatan}:null,
+        newDraft:isRevision?null:interpreted.structuredDraft,
+      };
+    },
+    listBusyActivities:async(conn,userId)=>{
+      const [rows]=await conn.execute<RowDataPacket[]>("SELECT idAktivitas,namaAktivitas,DATE_FORMAT(waktuMulai,'%Y-%m-%dT%H:%i:%s.%fZ') AS waktuMulai,DATE_FORMAT(waktuSelesai,'%Y-%m-%dT%H:%i:%s.%fZ') AS waktuSelesai,status FROM Aktivitas WHERE idPengguna=?",[userId]);
+      return rows.map(r=>({idAktivitas:Number(r.idAktivitas),namaAktivitas:String(r.namaAktivitas),waktuMulai:String(r.waktuMulai),waktuSelesai:r.waktuSelesai?String(r.waktuSelesai):null,status:String(r.status)})) as BusyActivity[];
+    },
+    persistConfirmedActivity:async(conn,{idPengguna,draft,allowOverlap})=>{
+      if(!draft.waktuMulai)return fail(422,"MISSING_START_TIME","waktuMulai is required to save activity");
+      if(draft.idKegiatan!==null){const [groups]=await conn.execute<RowDataPacket[]>("SELECT 1 FROM Kegiatan WHERE idKegiatan=? AND idPengguna=? FOR UPDATE",[draft.idKegiatan,idPengguna]);if(!groups.length)return fail(422,"INVALID_GROUP","idKegiatan does not belong to current user");}
+      if(!allowOverlap){const conflicts=await findConflictingActivities(idPengguna,draft.waktuMulai,conn);if(conflicts.length>0)return fail(409,"SCHEDULE_CONFLICT","Schedule conflicts with an existing activity");}
+      const [result]=await conn.execute<any>("INSERT INTO Aktivitas (idPengguna,idKegiatan,namaAktivitas,waktuMulai,catatan,status) VALUES (?,?,?,?,?,'PENDING')",[idPengguna,draft.idKegiatan,draft.namaAktivitas,sqlDate(draft.waktuMulai),draft.catatan??null]);
+      return {idAktivitas:Number(result.insertId),namaAktivitas:draft.namaAktivitas,waktuMulai:draft.waktuMulai};
+    },
+  };
+  const data=await executeConversationTurn(deps,uid,p.data);
+  res.status(p.data.action==="confirm"?200:201).json({success:true,data});
+});}

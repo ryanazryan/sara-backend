@@ -5,7 +5,7 @@ import { readVoiceAudio, transcribeVoiceAudio } from "../controllers/voice.contr
 import { rateLimit } from "express-rate-limit";
 import { requireAuth } from "../middlewares/auth.middleware.js";
 import { parseNaturalLanguage, readInterpretation, confirmInterpretation, readInterpretationConflicts } from "../controllers/nlp.controller.js";
-import { createConversation, listConversations, readConversation, appendConversationMessage, reviseConversation, deleteConversation } from "../controllers/conversation.controller.js";
+import { createConversation, listConversations, readConversation, appendConversationMessage, reviseConversation, deleteConversation, handleConversationTurn } from "../controllers/conversation.controller.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -42,4 +42,5 @@ router.get("/conversations/:id", readConversation);
 router.post("/conversations/:id/messages", parseLimiter, accountParseLimiter, appendConversationMessage);
 router.post("/conversations/:id/revise", parseLimiter, reviseConversation);
 router.delete("/conversations/:id", parseLimiter, deleteConversation);
+router.post("/conversation", parseLimiter, accountParseLimiter, handleConversationTurn);
 export default router;
