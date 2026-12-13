@@ -1,0 +1,123 @@
+import { randomUUID } from "node:crypto";
+import type { Response } from "express";
+import type { RowDataPacket, ResultSetHeader } from "mysql2";
+import type { PoolConnection } from "mysql2/promise";
+import pool from "../config/database.js";
+import { lockScheduleOwner } from "./schedule-consistency.service.js";
+import { historyCursor, attributeHistory } from "./history-actor.service.js";
+import { busyEndSql, busyStatusSql } from "./schedule-conflict.service.js";
+import { pointConflicts, type BusyActivity } from "./conversation-draft.service.js";
+import { type ParsedConversationTurnRequest } from "../validators/conversation-turn.validators.js";
+import { applyModel, fail, hash, isAcknowledgement, json, previewItems, selectItems, sqlDate, type Item, type ModelTurn } from "./conversation-v2-domain.service.js";
+import { callConversationModel, type ModelContext } from "./conversation-v2-model.service.js";
+
+type Thread=RowDataPacket & {idConversation:string;title:string;timeZone:string;turnRevision:number;createdAt:string;updatedAt:string};
+type Draft=RowDataPacket & {idDraft:string;draftVersion:number;itemsJson:unknown;expiresAt:string;confirmedHash:string|null;savedJson:unknown};
+type Turn=ParsedConversationTurnRequest;
+type Message=Extract<Turn,{action:"message"}>;
+type Confirmation=Extract<Turn,{action:"confirm"}>;
+const threadCols="idConversation,title,timeZone,turnRevision,DATE_FORMAT(createdAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS createdAt,DATE_FORMAT(updatedAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS updatedAt";
+const draftCols="idDraft,draftVersion,itemsJson,DATE_FORMAT(expiresAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS expiresAt,confirmedHash,savedJson";
+const activityCols="idAktivitas,idKegiatan,namaAktivitas,DATE_FORMAT(waktuMulai,'%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,DATE_FORMAT(waktuSelesai,'%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,kategori,prioritas,lokasi,catatan,status";
+const MAX_THREADS=100, MAX_MESSAGES=100, TTL=15*60_000;
+const isActive=(d:Draft|null):d is Draft=>!!d&&!d.confirmedHash&&Date.parse(d.expiresAt)>Date.now();
+export async function ownerTransaction<T>(uid:number,fn:(db:PoolConnection)=>Promise<T>):Promise<T>{
+  const db=await pool.getConnection();try{await db.beginTransaction();if(!await lockScheduleOwner(db,uid))fail(401,"INVALID_ACCOUNT","Invalid account");const result=await fn(db);await db.commit();return result;}catch(e){await db.rollback();throw e;}finally{db.release();}
+}
+async function owned(db:PoolConnection,uid:number,id:string):Promise<Thread>{const [rows]=await db.execute<Thread[]>(`SELECT ${threadCols} FROM ai_conversations WHERE idConversation=? AND idPengguna=? AND apiVersion=2 FOR UPDATE`,[id,uid]);return rows[0]??fail(404,"CONVERSATION_NOT_FOUND","V2 conversation not found");}
+async function latest(db:PoolConnection,id:string):Promise<Draft|null>{const [rows]=await db.execute<Draft[]>(`SELECT ${draftCols} FROM ai_conversation_v2_drafts WHERE idConversation=? ORDER BY draftVersion DESC LIMIT 1 FOR UPDATE`,[id]);return rows[0]??null;}
+async function replay(db:PoolConnection,uid:number,turn:Turn){const [rows]=await db.execute<RowDataPacket[]>("SELECT requestHash,responseJson FROM ai_conversation_turns WHERE idPengguna=? AND clientTurnId=?",[uid,turn.clientTurnId]);if(!rows[0])return null;if(rows[0].requestHash!==hash(turn))fail(409,"TURN_CONFLICT","clientTurnId already used with a different payload");return {...json<Record<string,unknown>>(rows[0].responseJson),replayed:true};}
+async function saveTurn(db:PoolConnection,uid:number,id:string,turn:Turn,result:Record<string,unknown>){const turnId=result.turnId;if(typeof turnId!=="string"||!turnId)throw new Error("Invalid conversation turn ID");await db.execute("INSERT INTO ai_conversation_turns (idTurn,idPengguna,idConversation,clientTurnId,action,requestHash,responseJson,createdAt) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",[turnId,uid,id,turn.clientTurnId,turn.action,hash(turn),JSON.stringify(result)]);return result;}
+async function countMessages(db:PoolConnection,id:string,needed:number){const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversation_messages WHERE idConversation=?",[id]);if(Number(rows[0].n)+needed>MAX_MESSAGES)fail(409,"CONVERSATION_LIMIT","Start a new conversation");}
+async function bump(db:PoolConnection,uid:number,id:string){await db.execute("UPDATE ai_conversations SET turnRevision=turnRevision+1,updatedAt=UTC_TIMESTAMP(6) WHERE idConversation=? AND idPengguna=? AND apiVersion=2",[id,uid]);}
+async function busy(db:PoolConnection,uid:number,items:Item[]):Promise<BusyActivity[]>{
+  const starts=items.flatMap(i=>i.structuredDraft.waktuMulai?[Date.parse(i.structuredDraft.waktuMulai)]:[]);if(!starts.length)return [];
+  const end=new Date(Math.max(...starts)+48*3600000+15*60000);if(end.getUTCFullYear()>9999)fail(422,"INVALID_DATE_RANGE","Choose a supported date range");
+  const from=sqlDate(new Date(Math.min(...starts)).toISOString()),to=sqlDate(end.toISOString());
+  const [rows]=await db.execute<(RowDataPacket&BusyActivity)[]>(`SELECT idAktivitas,namaAktivitas,DATE_FORMAT(waktuMulai,'%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,DATE_FORMAT(waktuSelesai,'%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,status FROM Aktivitas WHERE idPengguna=? AND ${busyStatusSql} AND waktuMulai IS NOT NULL AND waktuMulai<? AND (${busyEndSql})>? ORDER BY waktuMulai,idAktivitas LIMIT 1001`,[uid,to,from]);
+  if(rows.length>1000)fail(409,"SCHEDULE_TOO_DENSE","Choose a narrower schedule range");return rows;
+}
+async function checkGroups(db:PoolConnection,uid:number,items:Item[]){for(const i of items){const group=i.structuredDraft.idKegiatan;if(group!==null){const [rows]=await db.execute<RowDataPacket[]>("SELECT 1 FROM Kegiatan WHERE idKegiatan=? AND idPengguna=? FOR UPDATE",[group,uid]);if(!rows.length)fail(422,"INVALID_GROUP","idKegiatan does not belong to current user");}}}
+async function view(db:PoolConnection,uid:number,d:Draft|null){
+  if(!d)return {draft:null,items:[]};const source=json<Item[]>(d.itemsJson);const active=isActive(d);const list=active?previewItems(source,await busy(db,uid,source),Date.now()):source.map(i=>({...i,conflicts:[],options:[],conflictingItemIds:[]}));
+  const version=Number(d.draftVersion),state=d.confirmedHash?"CONFIRMED":!active?"EXPIRED":source.every(i=>i.state==="READY")?"READY":"NEEDS_CLARIFICATION";
+  const meta={id:d.idDraft,version,state,expiresAt:d.expiresAt};
+  return {draft:source.length===1?{...list[0],...meta}:{...meta,structuredDraft:null,missingFields:[],issues:[],conflicts:[],options:[]},items:source.length>1?list:[]};
+}
+async function attachments(db:PoolConnection,uid:number,ids:string[]|undefined):Promise<ModelContext["attachments"]>{
+  const list:ModelContext["attachments"]=[];let total=0;
+  for(const id of ids??[]){const [rows]=await db.execute<RowDataPacket[]>("SELECT sourceType,extractedText FROM ai_conversation_v2_attachments WHERE idAttachment=? AND idPengguna=? AND expiresAt>UTC_TIMESTAMP(6)",[id,uid]);if(!rows[0])fail(404,"ATTACHMENT_NOT_FOUND","Attachment not found or expired");const text=String(rows[0].extractedText);total+=text.length;if(total>4096)fail(422,"ATTACHMENT_TEXT_TOO_LONG","Combined attachment text exceeds 4096 characters");list.push({sourceType:String(rows[0].sourceType),text});}return list;
+}
+async function recent(db:PoolConnection,id:string):Promise<ModelContext["recent"]>{const [rows]=await db.execute<RowDataPacket[]>("SELECT role,contentJson FROM ai_conversation_messages WHERE idConversation=? ORDER BY idMessage DESC LIMIT 6",[id]);return rows.reverse().map(r=>{const c=json<Record<string,unknown>>(r.contentJson);return {role:String(r.role),text:String(c.text??c.reply??"").slice(0,500)};});}
+function resultBase(id:string,reply:string,status:string,v:Awaited<ReturnType<typeof view>>,saved:unknown[]=[],replayed=false){return {conversationId:id,turnId:randomUUID(),reply,status,...v,saved,replayed,serverTime:new Date().toISOString()};}
+
+async function message(uid:number,turn:Message,model:(ctx:ModelContext)=>Promise<ModelTurn>){
+  // Phase A: short consistent read. No network calls while a connection or owner lock is held.
+  const snap=await ownerTransaction(uid,async db=>{
+    const prior=await replay(db,uid,turn);if(prior)return {prior} as const;
+    const t=turn.conversationId?await owned(db,uid,turn.conversationId):null;
+    if(t&&turn.timeZone&&turn.timeZone!==t.timeZone)fail(409,"TIMEZONE_CHANGED","Start a new conversation to change timezone");
+    const draft=t?await latest(db,t.idConversation):null;
+    if(t)await countMessages(db,t.idConversation,2);
+    const active=isActive(draft)?json<Item[]>(draft.itemsJson):[];
+    const context:ModelContext={text:turn.text??"",timeZone:t?.timeZone??turn.timeZone??"Asia/Jakarta",referenceAt:new Date().toISOString(),recent:t?await recent(db,t.idConversation):[],active,attachments:await attachments(db,uid,turn.attachmentIds)};
+    return {prior:null,t,draft,context} as const;
+  });
+  if(snap.prior)return snap.prior;
+  const {t,draft,context}=snap;
+  if(!context)throw new Error("Missing snapshot");
+  const ack=!!context.active.length&&!context.attachments.length&&isAcknowledgement(context.text);
+  const m=ack?null:await model(context);
+  const proposed=m?applyModel(m,context.active,Date.now()):null;
+  // Phase B: re-acquire owner lock, check the snapshot and all invariants again, then commit.
+  return ownerTransaction(uid,async db=>{
+    const prior=await replay(db,uid,turn);if(prior)return prior;
+    let id:string;let live:Draft|null=null;
+    if(t){id=t.idConversation;const current=await owned(db,uid,id);if(Number(current.turnRevision)!==Number(t.turnRevision))fail(409,"STALE_TURN","Conversation changed; reload and retry with a new turn ID");live=await latest(db,id);if((draft?.idDraft??null)!==(live?.idDraft??null))fail(409,"STALE_DRAFT","Draft changed");if(context.active.length&&!isActive(live))fail(409,"DRAFT_EXPIRED","Draft expired during this turn");await countMessages(db,id,2);}
+    else{const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversations WHERE idPengguna=?",[uid]);if(Number(rows[0].n)>=MAX_THREADS)fail(409,"CONVERSATION_LIMIT","Delete an unused conversation first");id=randomUUID();await db.execute("INSERT INTO ai_conversations (idConversation,idPengguna,title,timeZone,apiVersion,turnRevision,createdAt,updatedAt) VALUES (?,?,?,?,2,0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[id,uid,(turn.text??"Lampiran jadwal").slice(0,100),context.timeZone]);}
+    // Recheck attachment ownership/expiry after the provider call. No raw binary is retained.
+    if(turn.attachmentIds?.length)await attachments(db,uid,turn.attachmentIds);
+    if(proposed){await checkGroups(db,uid,proposed);const draftId=randomUUID(),version=Number(live?.draftVersion??0)+1;const expiry=new Date(Date.now()+TTL).toISOString();await db.execute("INSERT INTO ai_conversation_v2_drafts (idDraft,idConversation,draftVersion,itemsJson,expiresAt,createdAt) VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))",[draftId,id,version,JSON.stringify(proposed),sqlDate(expiry)]);live=await latest(db,id);}
+    const v=await view(db,uid,live);
+    const ready=isActive(live)&&json<Item[]>(live.itemsJson).every(i=>i.state==="READY");
+    let status:string,reply:string;
+    if(ack){status=ready?"awaiting_confirmation":"needs_clarification";reply=ready?"Tinjau jadwal ini, lalu tekan konfirmasi untuk menyimpan.":"Lengkapi detail jadwal yang masih kurang sebelum menyimpan.";}
+    else if(proposed){status=ready?"draft_ready":"needs_clarification";reply=ready?"Draft sudah disiapkan. Tinjau jadwal sebelum menyimpan.":m!.reply;}
+    else{status=m?.intent==="unsupported"?"unsupported":m?.intent==="clarify"||m?.intent==="revise"?"needs_clarification":"informational";reply=m?.reply??"Silakan jelaskan rencanamu.";}
+    const out=resultBase(id,reply,status,v);
+    await db.execute("INSERT INTO ai_conversation_messages (idConversation,role,contentJson,createdAt) VALUES (?,'USER',?,UTC_TIMESTAMP(6)),(?,'ASSISTANT',?,UTC_TIMESTAMP(6))",[id,JSON.stringify({text:turn.text??"[Lampiran]",attachmentIds:turn.attachmentIds??[]}),id,JSON.stringify({reply,status,draftVersion:live?.draftVersion??null})]);
+    await bump(db,uid,id);return saveTurn(db,uid,id,turn,out);
+  });
+}
+async function confirm(uid:number,turn:Confirmation,res:Response){return ownerTransaction(uid,async db=>{
+  const prior=await replay(db,uid,turn);if(prior)return prior;
+  const t=await owned(db,uid,turn.conversationId),d=await latest(db,t.idConversation);
+  if(!d||Number(d.draftVersion)!==turn.confirmation.draftVersion)fail(409,"STALE_DRAFT","Draft version is stale");
+  const original=json<Item[]>(d.itemsJson);const selection=turn.confirmation.itemIds??(original.length===1?[original[0].itemId]:[]);
+  const confHash=hash({version:turn.confirmation.draftVersion,itemIds:[...selection].sort(),overrides:turn.confirmation.overrides??{},allowOverlap:false});
+  if(d.confirmedHash){if(d.confirmedHash!==confHash)fail(409,"CONFIRM_PAYLOAD_CONFLICT","Draft already confirmed with another selection or overrides");const saved=json<unknown[]>(d.savedJson);return saveTurn(db,uid,t.idConversation,turn,resultBase(t.idConversation,"Jadwal sudah tersimpan.","saved",await view(db,uid,d),saved,true));}
+  if(!isActive(d))fail(409,"DRAFT_EXPIRED","Draft expired; create a new draft");
+  if(turn.confirmation.allowOverlap)fail(422,"OVERLAP_DISABLED","Conflict overrides are not enabled");
+  const items=selectItems(original,turn.confirmation.itemIds,turn.confirmation.overrides,Date.now());
+  await checkGroups(db,uid,items);const rows=await busy(db,uid,items);
+  for(const i of items){if(pointConflicts(rows,Date.parse(i.structuredDraft.waktuMulai!)).length)fail(409,"SCHEDULE_CONFLICT","Selected activity conflicts with the current schedule");}
+  // Do not block a valid confirmation because the history display limit has been reached.
+  const saved:unknown[]=[];
+  for(const i of items){const a=i.structuredDraft,now=Date.now();if(Date.parse(d.expiresAt)<=now||Date.parse(a.waktuMulai!)<=now||(a.reminderTriggerAt&&Date.parse(a.reminderTriggerAt)<=now))fail(409,"DRAFT_EXPIRED","Draft or reminder time expired");
+    const cursor=await historyCursor(db,uid);
+    const [inserted]=await db.execute<ResultSetHeader>("INSERT INTO Aktivitas (idPengguna,idKegiatan,namaAktivitas,waktuMulai,catatan,status) VALUES (?,?,?,?,?,'TO DO')",[uid,a.idKegiatan,a.namaAktivitas,sqlDate(a.waktuMulai!),a.catatan??null]);
+    await attributeHistory(db,res,cursor,inserted.insertId,"CREATED","NLP_CONFIRM",d.idDraft);
+    let reminder:null|{idReminder:number;idAktivitas:number;triggerAt:string;status:string}=null;
+    if(a.reminderTriggerAt){const [r]=await db.execute<ResultSetHeader>("INSERT INTO activity_reminders (idAktivitas,triggerAt,expiresAt,status,createdAt,updatedAt) VALUES (?,?,NULL,'PENDING',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[inserted.insertId,sqlDate(a.reminderTriggerAt)]);reminder={idReminder:r.insertId,idAktivitas:inserted.insertId,triggerAt:a.reminderTriggerAt,status:"PENDING"};}
+    const [activity]=await db.execute<RowDataPacket[]>(`SELECT ${activityCols} FROM Aktivitas WHERE idAktivitas=? AND idPengguna=?`,[inserted.insertId,uid]);if(!activity[0])throw new Error("Created activity missing");saved.push({itemId:i.itemId,activity:activity[0],reminder});
+  }
+  const [updated]=await db.execute<ResultSetHeader>("UPDATE ai_conversation_v2_drafts SET confirmedHash=?,savedJson=? WHERE idDraft=? AND confirmedHash IS NULL",[confHash,JSON.stringify(saved),d.idDraft]);if(updated.affectedRows!==1)throw new Error("Draft confirmation changed unexpectedly");
+  await bump(db,uid,t.idConversation);const confirmed=await latest(db,t.idConversation);const out=resultBase(t.idConversation,"Jadwal berhasil disimpan.","saved",await view(db,uid,confirmed),saved);
+  await db.execute("INSERT INTO ai_conversation_messages (idConversation,role,contentJson,createdAt) VALUES (?,'ASSISTANT',?,UTC_TIMESTAMP(6))",[t.idConversation,JSON.stringify({reply:out.reply,status:out.status,draftVersion:d.draftVersion,saved})]);
+  return saveTurn(db,uid,t.idConversation,turn,out);
+});}
+export async function executeV2Turn(uid:number,turn:Turn,res:Response,model=callConversationModel){return turn.action==="confirm"?confirm(uid,turn,res):message(uid,turn,model);}
+export async function listV2(uid:number,limit:number,offset:number){const [rows]=await pool.execute<Thread[]>(`SELECT ${threadCols} FROM ai_conversations WHERE idPengguna=? AND apiVersion=2 ORDER BY updatedAt DESC,idConversation LIMIT ? OFFSET ?`,[uid,limit,offset]);return rows;}
+export async function readV2(uid:number,id:string){return ownerTransaction(uid,async db=>{const t=await owned(db,uid,id),d=await latest(db,id);const [rows]=await db.execute<RowDataPacket[]>("SELECT CAST(idMessage AS CHAR) AS idMessage,role,contentJson,DATE_FORMAT(createdAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS createdAt FROM ai_conversation_messages WHERE idConversation=? ORDER BY idMessage ASC LIMIT 101",[id]);return {...t,...await view(db,uid,d),saved:d?.confirmedHash?json(d.savedJson):[],messages:rows.map(r=>({idMessage:r.idMessage,role:r.role,content:json(r.contentJson),createdAt:r.createdAt}))};});}
+export async function deleteV2(uid:number,id:string){await ownerTransaction(uid,async db=>{await owned(db,uid,id);await db.execute("DELETE FROM ai_conversations WHERE idConversation=? AND idPengguna=? AND apiVersion=2",[id,uid]);});}
+export async function storeAttachment(uid:number,sourceType:string,text:string){if(!text.trim()||text.length>4096)fail(422,"INVALID_ATTACHMENT_TEXT","Attachment text must contain 1-4096 characters");return ownerTransaction(uid,async db=>{await db.execute("DELETE FROM ai_conversation_v2_attachments WHERE idPengguna=? AND expiresAt<=UTC_TIMESTAMP(6)",[uid]);const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversation_v2_attachments WHERE idPengguna=?",[uid]);if(Number(rows[0].n)>=30)fail(409,"ATTACHMENT_LIMIT","Wait for existing attachments to expire");const id=randomUUID(),expiresAt=new Date(Date.now()+60*60_000).toISOString();await db.execute("INSERT INTO ai_conversation_v2_attachments (idAttachment,idPengguna,sourceType,extractedText,expiresAt,createdAt) VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))",[id,uid,sourceType,text,sqlDate(expiresAt)]);return {attachmentId:id,sourceType,extractedText:text,requiresReview:true,expiresAt};});}

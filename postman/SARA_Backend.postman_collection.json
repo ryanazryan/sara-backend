@@ -1,7 +1,7 @@
 {
   "info": {
     "_postman_id": "38c1722b-f782-451b-b254-912f7ddb1451",
-    "name": "SARA Backend — API v1 (PR #1–#13 Smart Assistance)",
+    "name": "SARA Backend â€” API v1 (PR #1â€“#13 Smart Assistance)",
     "description": "API routes implemented through PR #13, with Smart Assistance preview/confirm. Import SARA Local environment. Avoid running destructive requests in bulk.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
@@ -38,7 +38,7 @@
   ],
   "item": [
     {
-      "name": "00 · Health",
+      "name": "00 Â· Health",
       "description": "Endpoint publik untuk memastikan server aktif.",
       "item": [
         {
@@ -122,7 +122,7 @@
       ]
     },
     {
-      "name": "01 · Authentication",
+      "name": "01 Â· Authentication",
       "description": "Register, verify email, login, then use the session and rotating refresh token. Do not retry a spent refresh token.",
       "item": [
         {
@@ -270,7 +270,7 @@
           ]
         },
         {
-          "name": "Login · capture JWT",
+          "name": "Login Â· capture JWT",
           "request": {
             "method": "POST",
             "header": [
@@ -323,7 +323,7 @@
           ]
         },
         {
-          "name": "Me · JWT",
+          "name": "Me Â· JWT",
           "request": {
             "method": "GET",
             "header": [
@@ -665,7 +665,7 @@
           ]
         },
         {
-          "name": "Refresh session · rotate credentials",
+          "name": "Refresh session Â· rotate credentials",
           "request": {
             "method": "POST",
             "header": [
@@ -835,7 +835,7 @@
       ]
     },
     {
-      "name": "02 · Kegiatan",
+      "name": "02 Â· Kegiatan",
       "description": "CRUD kegiatan. idKegiatan disimpan otomatis setelah create. Hapus setelah semua aktivitas yang terkait dilepas.",
       "item": [
         {
@@ -873,7 +873,7 @@
           ]
         },
         {
-          "name": "Create Kegiatan · capture ID",
+          "name": "Create Kegiatan Â· capture ID",
           "request": {
             "method": "POST",
             "header": [
@@ -1029,7 +1029,7 @@
       ]
     },
     {
-      "name": "03 · Aktivitas",
+      "name": "03 Â· Aktivitas",
       "description": "CRUD aktivitas, update status, dan audit per aktivitas. idAktivitas di-set otomatis setelah create. Semua tanggal bertimezone.",
       "item": [
         {
@@ -1067,7 +1067,7 @@
           ]
         },
         {
-          "name": "Create Aktivitas · capture ID",
+          "name": "Create Aktivitas Â· capture ID",
           "request": {
             "method": "POST",
             "header": [
@@ -1149,7 +1149,7 @@
           ]
         },
         {
-          "name": "Update Aktivitas · hubungkan Kegiatan",
+          "name": "Update Aktivitas Â· hubungkan Kegiatan",
           "request": {
             "method": "PATCH",
             "header": [
@@ -1210,7 +1210,7 @@
               }
             ],
             "url": "{{baseUrl}}/aktivitas/{{aktivitasId}}/status",
-            "description": "Body hanya {status}; saat ini string 1–50 karakter, belum ada enum lifecycle.",
+            "description": "Body hanya {status}; saat ini string 1â€“50 karakter, belum ada enum lifecycle.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"IN PROGRESS\"\n}",
@@ -1302,7 +1302,7 @@
       ]
     },
     {
-      "name": "04 · Schedule & History",
+      "name": "04 Â· Schedule & History",
       "description": "Rentang waktu otomatis relatif terhadap saat request. Schedule maksimum 90 hari.",
       "item": [
         {
@@ -1403,7 +1403,7 @@
           ]
         },
         {
-          "name": "History · UPDATED only",
+          "name": "History Â· UPDATED only",
           "request": {
             "method": "GET",
             "header": [
@@ -1439,11 +1439,11 @@
       ]
     },
     {
-      "name": "05 · Reminders",
-      "description": "Worker reminders:run menandai PENDING → DUE; DUE tidak berarti FCM diterima. Trigger dan expiry otomatis di masa depan.",
+      "name": "05 Â· Reminders",
+      "description": "Worker reminders:run menandai PENDING â†’ DUE; DUE tidak berarti FCM diterima. Trigger dan expiry otomatis di masa depan.",
       "item": [
         {
-          "name": "Create Reminder · capture ID",
+          "name": "Create Reminder Â· capture ID",
           "request": {
             "method": "POST",
             "header": [
@@ -1701,11 +1701,11 @@
       ]
     },
     {
-      "name": "06 · Devices",
+      "name": "06 Â· Devices",
       "description": "Registrasi perangkat untuk mock notification. Token default contoh hanya untuk mock; ganti token FCM asli untuk pengujian nyata.",
       "item": [
         {
-          "name": "Register / Upsert Device · capture ID",
+          "name": "Register / Upsert Device Â· capture ID",
           "request": {
             "method": "POST",
             "header": [
@@ -1864,7 +1864,7 @@
       ]
     },
     {
-      "name": "07 · Notifications",
+      "name": "07 Â· Notifications",
       "description": "Notifikasi hanya terbuat melalui worker dan reminder DUE dengan device aktif. ACCEPTED berarti diterima provider, bukan terkirim ke ponsel.",
       "item": [
         {
@@ -1904,11 +1904,11 @@
       ]
     },
     {
-      "name": "08 · Negative Tests (manual)",
+      "name": "08 Â· Negative Tests (manual)",
       "description": "Tidak mengubah data. Jalankan manual untuk memverifikasi perlindungan JWT.",
       "item": [
         {
-          "name": "Unauthorized Me → 401",
+          "name": "Unauthorized Me â†’ 401",
           "request": {
             "method": "GET",
             "header": [
@@ -1939,7 +1939,7 @@
           ]
         },
         {
-          "name": "Unknown Kegiatan ID → 404",
+          "name": "Unknown Kegiatan ID â†’ 404",
           "request": {
             "method": "GET",
             "header": [
@@ -1968,11 +1968,11 @@
       ]
     },
     {
-      "name": "09 · NLP (PR #12)",
-      "description": "Urutan: Parse (simpan interpretation ID) → Get preview → Confirm → Confirm replay. Perintah ambigu membutuhkan reparse, tidak boleh dikonfirmasi. JWT wajib.",
+      "name": "09 Â· NLP (PR #12)",
+      "description": "Urutan: Parse (simpan interpretation ID) â†’ Get preview â†’ Confirm â†’ Confirm replay. Perintah ambigu membutuhkan reparse, tidak boleh dikonfirmasi. JWT wajib.",
       "item": [
         {
-          "name": "Parse — create activity and reminder",
+          "name": "Parse â€” create activity and reminder",
           "request": {
             "method": "POST",
             "header": [
@@ -2016,7 +2016,7 @@
           ]
         },
         {
-          "name": "Get — owned interpretation preview",
+          "name": "Get â€” owned interpretation preview",
           "request": {
             "method": "GET",
             "header": [
@@ -2045,7 +2045,7 @@
           ]
         },
         {
-          "name": "Confirm — transactional save",
+          "name": "Confirm â€” transactional save",
           "request": {
             "method": "POST",
             "header": [
@@ -2088,7 +2088,7 @@
           ]
         },
         {
-          "name": "Parse — ambiguous clock (clarification required)",
+          "name": "Parse â€” ambiguous clock (clarification required)",
           "request": {
             "method": "POST",
             "header": [
@@ -2132,7 +2132,7 @@
           ]
         },
         {
-          "name": "Unsupported intent — delete (expect 422)",
+          "name": "Unsupported intent â€” delete (expect 422)",
           "request": {
             "method": "POST",
             "header": [
@@ -2177,11 +2177,11 @@
       ]
     },
     {
-      "name": "10 · Smart Assistance (PR #13)",
+      "name": "10 Â· Smart Assistance (PR #13)",
       "description": "Run after Auth login and Create Aktivitas. No automatic deletion. Confirm mutates existing activity schedule only.",
       "item": [
         {
-          "name": "Create slot suggestions · capture ID",
+          "name": "Create slot suggestions Â· capture ID",
           "request": {
             "method": "POST",
             "header": [
@@ -2251,7 +2251,7 @@
           ]
         },
         {
-          "name": "Confirm first slot · mutates schedule",
+          "name": "Confirm first slot Â· mutates schedule",
           "request": {
             "method": "POST",
             "url": "{{baseUrl}}/assistant/suggestions/{{smartSuggestionId}}/confirm",
@@ -2306,7 +2306,7 @@
       ]
     },
     {
-      "name": "11 · AI Conversations (manual)",
+      "name": "11 Â· AI Conversations (manual)",
       "description": "Run manually; initial message expects null; subsequent commands use current UUID. Revise before confirming. Delete conversation does not delete confirmed activity.",
       "item": [
         {
@@ -2536,7 +2536,7 @@
       ]
     },
     {
-      "name": "12 · Dashboard & Inbox",
+      "name": "12 Â· Dashboard & Inbox",
       "description": "Manual authenticated requests. List inbox before marking one read; a due reminder is required.",
       "item": [
         {
@@ -2700,7 +2700,7 @@
       ]
     },
     {
-      "name": "12 · MVP closure (manual)",
+      "name": "12 Â· MVP closure (manual)",
       "item": [
         {
           "name": "Unified history timeline",
@@ -2735,7 +2735,7 @@
       ]
     },
     {
-      "name": "13 · Legal Consent (manual)",
+      "name": "13 Â· Legal Consent (manual)",
       "description": "Use GET /legal first; set versions from published metadata. POST requires enabled mode and session JWT.",
       "item": [
         {
@@ -2829,7 +2829,7 @@
       ]
     },
     {
-      "name": "15 · Voice input (manual)",
+      "name": "15 Â· Voice input (manual)",
       "item": [
         {
           "name": "Transcribe WAV voice recording",
@@ -2852,14 +2852,14 @@
               }
             },
             "url": "{{baseUrl}}/ai/audio/transcribe",
-            "description": "Choose a 1–60 second 16 kHz mono 16-bit PCM WAV. Requires enabled voice provider. Review transcript before using NLP."
+            "description": "Choose a 1â€“60 second 16 kHz mono 16-bit PCM WAV. Requires enabled voice provider. Review transcript before using NLP."
           },
           "response": []
         }
       ]
     },
     {
-      "name": "16 · TOTP 2FA (manual)",
+      "name": "16 Â· TOTP 2FA (manual)",
       "description": "Do not run as a collection. Secret/recovery codes must remain local. Enabling/disabling/regenerating revokes sessions.",
       "item": [
         {
@@ -3129,7 +3129,7 @@
       ]
     },
     {
-      "name": "17 · Image and PDF input (manual)",
+      "name": "17 Â· Image and PDF input (manual)",
       "description": "Synthetic files only until privacy and operational rollout review. Review extracted text before planning. Requires enabled multimodal provider.",
       "item": [
         {
@@ -3185,7 +3185,7 @@
       ]
     },
     {
-      "name": "18 · AI Multi-Activity Parsing (manual)",
+      "name": "18 Â· AI Multi-Activity Parsing (manual)",
       "description": "Synthetic inputs only in development. Review preview before explicit confirmation; choose and correct intended items. Confirm consumes selected batch.",
       "item": [
         {
@@ -3285,7 +3285,7 @@
       ]
     },
     {
-      "name": "19 · Notification Preferences",
+      "name": "19 Â· Notification Preferences",
       "description": "Account-level settings; use synthetic test users. PATCH is a partial update.",
       "item": [
         {
@@ -3333,6 +3333,158 @@
             }
           },
           "response": []
+        }
+      ]
+    },
+    {
+      "name": "AI Conversation V2",
+      "item": [
+        {
+          "name": "Message / contextual revision",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/v2/ai/conversation",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversationId\": null,\n  \"clientTurnId\": \"{{$guid}}\",\n  \"action\": \"message\",\n  \"text\": \"Besok belajar algoritma jam 10.00\",\n  \"timeZone\": \"Asia/Makassar\",\n  \"locale\": \"id-ID\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Confirm current draft",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/v2/ai/conversation",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversationId\": \"{{conversationId}}\",\n  \"clientTurnId\": \"{{$guid}}\",\n  \"action\": \"confirm\",\n  \"confirmation\": {\n    \"draftVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Upload attachment (choose raw file)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "image/png"
+              }
+            ],
+            "url": "{{baseUrl}}/v2/ai/attachments",
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            }
+          }
+        },
+        {
+          "name": "List conversations",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "{{baseUrl}}/v2/ai/conversations"
+          }
+        },
+        {
+          "name": "Read conversation",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "{{baseUrl}}/v2/ai/conversations/{{conversationId}}"
+          }
+        },
+        {
+          "name": "Delete conversation",
+          "request": {
+            "method": "DELETE",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "{{baseUrl}}/v2/ai/conversations/{{conversationId}}"
+          }
         }
       ]
     }
