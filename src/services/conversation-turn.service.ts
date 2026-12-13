@@ -1,692 +1,123 @@
-import crypto from "node:crypto";
+import { randomUUID } from "node:crypto";
+import type { Response } from "express";
+import type { RowDataPacket, ResultSetHeader } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
-import { reviseDraft, pointConflicts, suggestConflictOptions } from "./conversation-draft.service.js";
-import type { ConversationDraft, BusyActivity } from "./conversation-draft.service.js";
-import type { ParsedConversationTurnRequest } from "../validators/conversation-turn.validators.js";
-import type { ConfirmOverrides } from "../validators/nlp.validators.js";
+import pool from "../config/database.js";
+import { lockScheduleOwner } from "./schedule-consistency.service.js";
+import { historyCursor, attributeHistory } from "./history-actor.service.js";
+import { busyEndSql, busyStatusSql } from "./schedule-conflict.service.js";
+import { pointConflicts, type BusyActivity } from "./conversation-draft.service.js";
+import { type ParsedConversationTurnRequest } from "../validators/conversation-turn.validators.js";
+import { applyModel, fail, hash, isAcknowledgement, json, previewItems, selectItems, sqlDate, type Item, type ModelTurn } from "./conversation-v2-domain.service.js";
+import { callConversationModel, type ModelContext } from "./conversation-v2-model.service.js";
 
-export type TurnResponseStatus =
-  | "draft_ready"
-  | "needs_clarification"
-  | "awaiting_confirmation"
-  | "saved"
-  | "informational"
-  | "unsupported";
-
-export interface TurnDraftPayload {
-  id: string;
-  version: number;
-  state: "READY" | "NEEDS_CLARIFICATION" | "CONFIRMED" | "EXPIRED" | "SUPERSEDED";
-  structuredDraft: ConversationDraft;
-  missingFields: string[];
-  issues: string[];
-  conflictWarning?: {
-    hasConflict: boolean;
-    conflictingActivities: BusyActivity[];
-    suggestions: Array<{ waktuMulai: string; reminderTriggerAt: string | null }>;
-  };
-  expiresAt?: string;
+type Thread=RowDataPacket & {idConversation:string;title:string;timeZone:string;turnRevision:number;createdAt:string;updatedAt:string};
+type Draft=RowDataPacket & {idDraft:string;draftVersion:number;itemsJson:unknown;expiresAt:string;confirmedHash:string|null;savedJson:unknown};
+type Turn=ParsedConversationTurnRequest;
+type Message=Extract<Turn,{action:"message"}>;
+type Confirmation=Extract<Turn,{action:"confirm"}>;
+const threadCols="idConversation,title,timeZone,turnRevision,DATE_FORMAT(createdAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS createdAt,DATE_FORMAT(updatedAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS updatedAt";
+const draftCols="idDraft,draftVersion,itemsJson,DATE_FORMAT(expiresAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS expiresAt,confirmedHash,savedJson";
+const activityCols="idAktivitas,idKegiatan,namaAktivitas,DATE_FORMAT(waktuMulai,'%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,DATE_FORMAT(waktuSelesai,'%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,kategori,prioritas,lokasi,catatan,status";
+const MAX_THREADS=100, MAX_MESSAGES=100, TTL=15*60_000;
+const isActive=(d:Draft|null):d is Draft=>!!d&&!d.confirmedHash&&Date.parse(d.expiresAt)>Date.now();
+export async function ownerTransaction<T>(uid:number,fn:(db:PoolConnection)=>Promise<T>):Promise<T>{
+  const db=await pool.getConnection();try{await db.beginTransaction();if(!await lockScheduleOwner(db,uid))fail(401,"INVALID_ACCOUNT","Invalid account");const result=await fn(db);await db.commit();return result;}catch(e){await db.rollback();throw e;}finally{db.release();}
 }
-
-export interface ConversationTurnResponse {
-  conversationId: string;
-  turnId: string;
-  replayed?: boolean;
-  reply: string;
-  status: TurnResponseStatus;
-  draft: TurnDraftPayload | null;
-  items: unknown[];
-  saved: unknown[];
-  serverTime: string;
+async function owned(db:PoolConnection,uid:number,id:string):Promise<Thread>{const [rows]=await db.execute<Thread[]>(`SELECT ${threadCols} FROM ai_conversations WHERE idConversation=? AND idPengguna=? AND apiVersion=2 FOR UPDATE`,[id,uid]);return rows[0]??fail(404,"CONVERSATION_NOT_FOUND","V2 conversation not found");}
+async function latest(db:PoolConnection,id:string):Promise<Draft|null>{const [rows]=await db.execute<Draft[]>(`SELECT ${draftCols} FROM ai_conversation_v2_drafts WHERE idConversation=? ORDER BY draftVersion DESC LIMIT 1 FOR UPDATE`,[id]);return rows[0]??null;}
+async function replay(db:PoolConnection,uid:number,turn:Turn){const [rows]=await db.execute<RowDataPacket[]>("SELECT requestHash,responseJson FROM ai_conversation_turns WHERE idPengguna=? AND clientTurnId=?",[uid,turn.clientTurnId]);if(!rows[0])return null;if(rows[0].requestHash!==hash(turn))fail(409,"TURN_CONFLICT","clientTurnId already used with a different payload");return {...json<Record<string,unknown>>(rows[0].responseJson),replayed:true};}
+async function saveTurn(db:PoolConnection,uid:number,id:string,turn:Turn,result:Record<string,unknown>){const turnId=result.turnId;if(typeof turnId!=="string"||!turnId)throw new Error("Invalid conversation turn ID");await db.execute("INSERT INTO ai_conversation_turns (idTurn,idPengguna,idConversation,clientTurnId,action,requestHash,responseJson,createdAt) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(6))",[turnId,uid,id,turn.clientTurnId,turn.action,hash(turn),JSON.stringify(result)]);return result;}
+async function countMessages(db:PoolConnection,id:string,needed:number){const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversation_messages WHERE idConversation=?",[id]);if(Number(rows[0].n)+needed>MAX_MESSAGES)fail(409,"CONVERSATION_LIMIT","Start a new conversation");}
+async function bump(db:PoolConnection,uid:number,id:string){await db.execute("UPDATE ai_conversations SET turnRevision=turnRevision+1,updatedAt=UTC_TIMESTAMP(6) WHERE idConversation=? AND idPengguna=? AND apiVersion=2",[id,uid]);}
+async function busy(db:PoolConnection,uid:number,items:Item[]):Promise<BusyActivity[]>{
+  const starts=items.flatMap(i=>i.structuredDraft.waktuMulai?[Date.parse(i.structuredDraft.waktuMulai)]:[]);if(!starts.length)return [];
+  const end=new Date(Math.max(...starts)+48*3600000+15*60000);if(end.getUTCFullYear()>9999)fail(422,"INVALID_DATE_RANGE","Choose a supported date range");
+  const from=sqlDate(new Date(Math.min(...starts)).toISOString()),to=sqlDate(end.toISOString());
+  const [rows]=await db.execute<(RowDataPacket&BusyActivity)[]>(`SELECT idAktivitas,namaAktivitas,DATE_FORMAT(waktuMulai,'%Y-%m-%dT%H:%i:%sZ') AS waktuMulai,DATE_FORMAT(waktuSelesai,'%Y-%m-%dT%H:%i:%sZ') AS waktuSelesai,status FROM Aktivitas WHERE idPengguna=? AND ${busyStatusSql} AND waktuMulai IS NOT NULL AND waktuMulai<? AND (${busyEndSql})>? ORDER BY waktuMulai,idAktivitas LIMIT 1001`,[uid,to,from]);
+  if(rows.length>1000)fail(409,"SCHEDULE_TOO_DENSE","Choose a narrower schedule range");return rows;
 }
-
-export type LlmTurnIntent = "create" | "revise" | "clarify" | "chat" | "unsupported";
-
-export interface LlmDraftPatch {
-  namaAktivitas?: string | null;
-  waktuMulai?: string | null;
-  reminderTriggerAt?: string | null;
-  idKegiatan?: number | null;
-  catatan?: string | null;
+async function checkGroups(db:PoolConnection,uid:number,items:Item[]){for(const i of items){const group=i.structuredDraft.idKegiatan;if(group!==null){const [rows]=await db.execute<RowDataPacket[]>("SELECT 1 FROM Kegiatan WHERE idKegiatan=? AND idPengguna=? FOR UPDATE",[group,uid]);if(!rows.length)fail(422,"INVALID_GROUP","idKegiatan does not belong to current user");}}}
+async function view(db:PoolConnection,uid:number,d:Draft|null){
+  if(!d)return {draft:null,items:[]};const source=json<Item[]>(d.itemsJson);const active=isActive(d);const list=active?previewItems(source,await busy(db,uid,source),Date.now()):source.map(i=>({...i,conflicts:[],options:[],conflictingItemIds:[]}));
+  const version=Number(d.draftVersion),state=d.confirmedHash?"CONFIRMED":!active?"EXPIRED":source.every(i=>i.state==="READY")?"READY":"NEEDS_CLARIFICATION";
+  const meta={id:d.idDraft,version,state,expiresAt:d.expiresAt};
+  return {draft:source.length===1?{...list[0],...meta}:{...meta,structuredDraft:null,missingFields:[],issues:[],conflicts:[],options:[]},items:source.length>1?list:[]};
 }
-
-export interface LlmTypedEnvelope {
-  reply: string;
-  intent: LlmTurnIntent;
-  draftPatch?: LlmDraftPatch | null;
-  newDraft?: Partial<ConversationDraft> | null;
+async function attachments(db:PoolConnection,uid:number,ids:string[]|undefined):Promise<ModelContext["attachments"]>{
+  const list:ModelContext["attachments"]=[];let total=0;
+  for(const id of ids??[]){const [rows]=await db.execute<RowDataPacket[]>("SELECT sourceType,extractedText FROM ai_conversation_v2_attachments WHERE idAttachment=? AND idPengguna=? AND expiresAt>UTC_TIMESTAMP(6)",[id,uid]);if(!rows[0])fail(404,"ATTACHMENT_NOT_FOUND","Attachment not found or expired");const text=String(rows[0].extractedText);total+=text.length;if(total>4096)fail(422,"ATTACHMENT_TEXT_TOO_LONG","Combined attachment text exceeds 4096 characters");list.push({sourceType:String(rows[0].sourceType),text});}return list;
 }
+async function recent(db:PoolConnection,id:string):Promise<ModelContext["recent"]>{const [rows]=await db.execute<RowDataPacket[]>("SELECT role,contentJson FROM ai_conversation_messages WHERE idConversation=? ORDER BY idMessage DESC LIMIT 6",[id]);return rows.reverse().map(r=>{const c=json<Record<string,unknown>>(r.contentJson);return {role:String(r.role),text:String(c.text??c.reply??"").slice(0,500)};});}
+function resultBase(id:string,reply:string,status:string,v:Awaited<ReturnType<typeof view>>,saved:unknown[]=[],replayed=false){return {conversationId:id,turnId:randomUUID(),reply,status,...v,saved,replayed,serverTime:new Date().toISOString()};}
 
-export interface TurnRuntimeDeps {
-  withTransaction: <T>(fn: (conn: PoolConnection) => Promise<T>) => Promise<T>;
-  lockScheduleOwner: (conn: PoolConnection, idPengguna: number) => Promise<void>;
-  callBoundedTurnLlm: (input: {
-    timeZone: string;
-    referenceNowIso: string;
-    recentMessages: Array<{ role: "USER" | "ASSISTANT"; text: string }>;
-    activeDraft: {
-      id: string;
-      version: number;
-      state: string;
-      structuredDraft: ConversationDraft;
-      missingFields: string[];
-    } | null;
-    userText: string;
-    attachmentSummaries: string[];
-  }) => Promise<LlmTypedEnvelope>;
-  listBusyActivities: (conn: PoolConnection, idPengguna: number) => Promise<BusyActivity[]>;
-  persistConfirmedActivity: (
-    conn: PoolConnection,
-    params: {
-      idPengguna: number;
-      draft: ConversationDraft;
-      idConversation: string;
-      idInterpretation: string;
-      draftVersion: number;
-      allowOverlap: boolean;
-    }
-  ) => Promise<unknown>;
-}
-
-const MAX_RECENT_MESSAGES = 6;
-const DRAFT_TTL_MINUTES = 15;
-
-export function computeRequestHash(payload: ParsedConversationTurnRequest): string {
-  const canonical = JSON.stringify(payload, Object.keys(payload).sort());
-  return crypto.createHash("sha256").update(canonical).digest("hex");
-}
-
-export function parseAndValidateLlmEnvelope(raw: unknown): LlmTypedEnvelope | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.reply !== "string" || !obj.reply.trim()) return null;
-
-  const validIntents: readonly LlmTurnIntent[] = [
-    "create",
-    "revise",
-    "clarify",
-    "chat",
-    "unsupported",
-  ];
-  if (typeof obj.intent !== "string" || !validIntents.includes(obj.intent as LlmTurnIntent)) {
-    return null;
-  }
-
-  let draftPatch: LlmDraftPatch | null | undefined;
-  if (obj.draftPatch !== undefined && obj.draftPatch !== null) {
-    if (typeof obj.draftPatch !== "object" || Array.isArray(obj.draftPatch)) return null;
-    const p = obj.draftPatch as Record<string, unknown>;
-    draftPatch = {
-      ...(p.namaAktivitas !== undefined
-        ? { namaAktivitas: typeof p.namaAktivitas === "string" ? p.namaAktivitas : null }
-        : {}),
-      ...(p.waktuMulai !== undefined
-        ? { waktuMulai: typeof p.waktuMulai === "string" ? p.waktuMulai : null }
-        : {}),
-      ...(p.reminderTriggerAt !== undefined
-        ? {
-            reminderTriggerAt:
-              typeof p.reminderTriggerAt === "string" ? p.reminderTriggerAt : null,
-          }
-        : {}),
-      ...(p.idKegiatan !== undefined
-        ? { idKegiatan: typeof p.idKegiatan === "number" ? p.idKegiatan : null }
-        : {}),
-      ...(p.catatan !== undefined
-        ? { catatan: typeof p.catatan === "string" ? p.catatan : null }
-        : {}),
-    };
-  } else {
-    draftPatch = null;
-  }
-
-  let newDraft: Partial<ConversationDraft> | null | undefined;
-  if (obj.newDraft !== undefined && obj.newDraft !== null) {
-    if (typeof obj.newDraft !== "object" || Array.isArray(obj.newDraft)) return null;
-    newDraft = obj.newDraft as Partial<ConversationDraft>;
-  } else {
-    newDraft = null;
-  }
-
-  return {
-    reply: obj.reply.trim().slice(0, 1000),
-    intent: obj.intent as LlmTurnIntent,
-    draftPatch,
-    newDraft,
-  };
-}
-
-function toOverridesFromPatch(patch?: LlmDraftPatch | null): ConfirmOverrides {
-  if (!patch) return {};
-  const out: ConfirmOverrides = {};
-  if (typeof patch.namaAktivitas === "string" && patch.namaAktivitas.trim()) {
-    out.namaAktivitas = patch.namaAktivitas.trim();
-  }
-  if (typeof patch.waktuMulai === "string" && patch.waktuMulai.trim()) {
-    out.waktuMulai = patch.waktuMulai.trim();
-  }
-  if (patch.reminderTriggerAt === null || typeof patch.reminderTriggerAt === "string") {
-    out.reminderTriggerAt = patch.reminderTriggerAt;
-  }
-  if (typeof patch.idKegiatan === "number") {
-    out.idKegiatan = patch.idKegiatan;
-  }
-  if (patch.catatan === null || typeof patch.catatan === "string") {
-    out.catatan = patch.catatan;
-  }
-  return out;
-}
-
-function toSqlDatetime6(isoOrDate: string | Date): string { const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate; return d.toISOString().replace("T", " ").replace("Z", ""); }
-function parseSqlUtcMs(value: unknown): number {
-  if (value instanceof Date) return value.getTime();
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
-    const normalized = hasTz ? trimmed : trimmed.replace(" ", "T") + "Z";
-    return new Date(normalized).getTime();
-  }
-  return new Date(String(value)).getTime();
-}
-
-export async function executeConversationTurn(
-  deps: TurnRuntimeDeps,
-  idPengguna: number,
-  parsed: ParsedConversationTurnRequest
-): Promise<ConversationTurnResponse> {
-  const requestHash = computeRequestHash(parsed);
-  const nowDate = new Date();
-  const nowIso = nowDate.toISOString();
-
-  return deps.withTransaction(async (conn) => {
-    await deps.lockScheduleOwner(conn, idPengguna);
-
-    // 1. Idempotency check per (idPengguna, clientTurnId)
-    const [existingRows] = await conn.query<any[]>(
-      `SELECT idTurn, idConversation, requestHash, responseJson
-         FROM ai_conversation_turns
-        WHERE idPengguna = ? AND clientTurnId = ?
-        LIMIT 1`,
-      [idPengguna, parsed.clientTurnId]
-    );
-
-    if (existingRows.length > 0) {
-      const row = existingRows[0];
-      if (row.requestHash !== requestHash) {
-        const err = new Error("clientTurnId already used with a different payload");
-        (err as any).code = "TURN_CONFLICT";
-        (err as any).statusCode = 409;
-        throw err;
-      }
-      const savedPayload =
-        typeof row.responseJson === "string" ? JSON.parse(row.responseJson) : row.responseJson;
-      return {
-        ...savedPayload,
-        replayed: true,
-      } as ConversationTurnResponse;
-    }
-
-    const turnId = crypto.randomUUID();
-    const timeZone = parsed.action === "message" ? (parsed.timeZone ?? "Asia/Jakarta") : "Asia/Jakarta";
-
-    // 2. Load or create conversation thread
-    let conversationId = parsed.conversationId;
-    if (!conversationId) {
-      if (parsed.action === "confirm") {
-        const err = new Error("conversationId is required for confirm");
-        (err as any).statusCode = 400;
-        throw err;
-      }
-      conversationId = crypto.randomUUID();
-      const title = (parsed.text ?? "Percakapan Jadwal").slice(0, 100);
-      await conn.query(
-        `INSERT INTO ai_conversations
-           (idConversation, idPengguna, title, timeZone, activeInterpretationId, createdAt, updatedAt)
-         VALUES (?, ?, ?, ?, NULL, NOW(6), NOW(6))`,
-        [conversationId, idPengguna, title, timeZone]
-      );
-    } else {
-      const [convRows] = await conn.query<any[]>(
-        `SELECT idConversation, timeZone, activeInterpretationId
-           FROM ai_conversations
-          WHERE idConversation = ? AND idPengguna = ?
-          FOR UPDATE`,
-        [conversationId, idPengguna]
-      );
-      if (convRows.length === 0) {
-        const err = new Error("Conversation not found");
-        (err as any).code = "CONVERSATION_NOT_FOUND";
-        (err as any).statusCode = 404;
-        throw err;
-      }
-    }
-
-    // Load active draft if present
-    let activeDraftRow: any | null = null;
-    const [convStateRows] = await conn.query<any[]>(
-      `SELECT timeZone, activeInterpretationId
-         FROM ai_conversations
-        WHERE idConversation = ? AND idPengguna = ?`,
-      [conversationId, idPengguna]
-    );
-    const activeTimeZone: string =
-      (parsed.action === "message" && parsed.timeZone) ||
-      convStateRows[0]?.timeZone ||
-      "Asia/Jakarta";
-    const activeInterpId: string | null = convStateRows[0]?.activeInterpretationId ?? null;
-
-    if (activeInterpId) {
-      const [draftRows] = await conn.query<any[]>(
-        `SELECT idInterpretation, idPengguna, intent, state, draftVersion,
-                  structuredDraft, missingFields, issues, timeZone,
-                  DATE_FORMAT(referenceAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS referenceAt,
-                  DATE_FORMAT(expiresAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS expiresAt,
-                  DATE_FORMAT(supersededAt, '%Y-%m-%dT%H:%i:%s.%fZ') AS supersededAt,
-                  resultJson
-           FROM nlp_interpretations
-          WHERE idInterpretation = ? AND idPengguna = ?
-          FOR UPDATE`,
-        [activeInterpId, idPengguna]
-      );
-      if (draftRows.length > 0) {
-        activeDraftRow = draftRows[0];
-      }
-    }
-
-    // 3. Handle action === "confirm" (deterministic, no LLM)
-    if (parsed.action === "confirm") {
-      if (!activeDraftRow) {
-        const err = new Error("No active draft to confirm");
-        (err as any).code = "DRAFT_NOT_FOUND";
-        (err as any).statusCode = 409;
-        throw err;
-      }
-
-      const currentVersion = Number(activeDraftRow.draftVersion ?? 1);
-      if (parsed.confirmation.draftVersion !== currentVersion) {
-        const err = new Error("Draft version is stale");
-        (err as any).code = "STALE_DRAFT";
-        (err as any).statusCode = 409;
-        throw err;
-      }
-
-      if (activeDraftRow.supersededAt || activeDraftRow.state !== "READY") {
-        const err = new Error("Draft is not in a confirmable state");
-        (err as any).code = "DRAFT_NOT_CONFIRMABLE";
-        (err as any).statusCode = 409;
-        throw err;
-      }
-
-      if (activeDraftRow.expiresAt && parseSqlUtcMs(activeDraftRow.expiresAt) <= nowDate.getTime()) {
-        const err = new Error("Draft has expired");
-        (err as any).code = "DRAFT_EXPIRED";
-        (err as any).statusCode = 409;
-        throw err;
-      }
-
-      let finalDraft: ConversationDraft =
-        typeof activeDraftRow.structuredDraft === "string"
-          ? JSON.parse(activeDraftRow.structuredDraft)
-          : activeDraftRow.structuredDraft;
-
-      if (parsed.confirmation.overrides && Object.keys(parsed.confirmation.overrides).length > 0) {
-        const revised = reviseDraft(finalDraft, [], parsed.confirmation.overrides, nowDate.getTime());
-        if (revised.state !== "READY") {
-          const err = new Error(revised.issues.join("; ") || "Draft needs clarification");
-          (err as any).code = "DRAFT_INCOMPLETE";
-          (err as any).statusCode = 400;
-          throw err;
-        }
-        finalDraft = revised.structuredDraft;
-      }
-
-      const allowOverlap = Boolean(parsed.confirmation.allowOverlap);
-      const savedEntity = await deps.persistConfirmedActivity(conn, {
-        idPengguna,
-        draft: finalDraft,
-        idConversation: conversationId,
-        idInterpretation: activeDraftRow.idInterpretation,
-        draftVersion: currentVersion,
-        allowOverlap,
-      });
-
-      await conn.query(
-        `UPDATE nlp_interpretations
-            SET state = 'CONFIRMED', structuredDraft = ?
-          WHERE idInterpretation = ? AND idPengguna = ?`,
-        [JSON.stringify(finalDraft), activeDraftRow.idInterpretation, idPengguna]
-      );
-
-      const responsePayload: ConversationTurnResponse = {
-        conversationId,
-        turnId,
-        reply: `Jadwal "${finalDraft.namaAktivitas}" berhasil disimpan.`,
-        status: "saved",
-        draft: {
-          id: activeDraftRow.idInterpretation,
-          version: currentVersion,
-          state: "CONFIRMED",
-          structuredDraft: finalDraft,
-          missingFields: [],
-          issues: [],
-        },
-        items: [],
-        saved: [savedEntity],
-        serverTime: nowIso,
-      };
-
-      await conn.query(
-        `INSERT INTO ai_conversation_turns
-           (idTurn, idPengguna, idConversation, clientTurnId, action, requestHash, responseJson, createdAt)
-         VALUES (?, ?, ?, ?, 'confirm', ?, ?, NOW(6))`,
-        [turnId, idPengguna, conversationId, parsed.clientTurnId, requestHash, JSON.stringify(responsePayload)]
-      );
-
-      return responsePayload;
-    }
-
-    // 4. Handle action === "message" (bounded context + typed envelope + deterministic router)
-    const [msgRows] = await conn.query<any[]>(
-      `SELECT role, contentJson
-         FROM ai_conversation_messages
-        WHERE idConversation = ?
-        ORDER BY idMessage DESC
-        LIMIT ?`,
-      [conversationId, MAX_RECENT_MESSAGES]
-    );
-
-    const recentMessages = msgRows
-      .reverse()
-      .map((m) => {
-        const parsedContent =
-          typeof m.contentJson === "string" ? JSON.parse(m.contentJson) : m.contentJson;
-        const textVal =
-          typeof parsedContent === "string"
-            ? parsedContent
-            : typeof parsedContent?.text === "string"
-              ? parsedContent.text
-              : typeof parsedContent?.reply === "string"
-                ? parsedContent.reply
-                : JSON.stringify(parsedContent);
-        return {
-          role: m.role === "ASSISTANT" ? ("ASSISTANT" as const) : ("USER" as const),
-          text: String(textVal).slice(0, 500),
-        };
-      });
-
-    const parsedActiveStructured: ConversationDraft | null = activeDraftRow?.structuredDraft
-      ? typeof activeDraftRow.structuredDraft === "string"
-        ? JSON.parse(activeDraftRow.structuredDraft)
-        : activeDraftRow.structuredDraft
-      : null;
-
-    const parsedMissingFields: string[] = activeDraftRow?.missingFields
-      ? typeof activeDraftRow.missingFields === "string"
-        ? JSON.parse(activeDraftRow.missingFields)
-        : activeDraftRow.missingFields
-      : [];
-
-    const rawLlm = await deps.callBoundedTurnLlm({
-      timeZone: activeTimeZone,
-      referenceNowIso: nowIso,
-      recentMessages,
-      activeDraft:
-        activeDraftRow && parsedActiveStructured
-          ? {
-              id: activeDraftRow.idInterpretation,
-              version: Number(activeDraftRow.draftVersion ?? 1),
-              state: String(activeDraftRow.state ?? "NEEDS_CLARIFICATION"),
-              structuredDraft: parsedActiveStructured,
-              missingFields: parsedMissingFields,
-            }
-          : null,
-      userText: parsed.text ?? "",
-      attachmentSummaries: parsed.attachmentIds ?? [],
-    });
-
-    const envelope = parseAndValidateLlmEnvelope(rawLlm);
-    if (!envelope) {
-      const fallbackResponse: ConversationTurnResponse = {
-        conversationId,
-        turnId,
-        reply: "Maaf, saya belum bisa memproses format respons saat ini. Bisa ulangi dengan detail waktu dan nama aktivitasnya?",
-        status: "unsupported",
-        draft: null,
-        items: [],
-        saved: [],
-        serverTime: nowIso,
-      };
-
-      await conn.query(
-        `INSERT INTO ai_conversation_turns
-           (idTurn, idPengguna, idConversation, clientTurnId, action, requestHash, responseJson, createdAt)
-         VALUES (?, ?, ?, ?, 'message', ?, ?, NOW(6))`,
-        [turnId, idPengguna, conversationId, parsed.clientTurnId, requestHash, JSON.stringify(fallbackResponse)]
-      );
-
-      return fallbackResponse;
-    }
-
-    let nextDraftPayload: TurnDraftPayload | null = null;
-    let status: TurnResponseStatus = "informational";
-
-    const canReviseCurrent =
-      Boolean(activeDraftRow && parsedActiveStructured) &&
-      !activeDraftRow?.supersededAt &&
-      activeDraftRow?.state !== "CONFIRMED" &&
-      (!activeDraftRow?.expiresAt || parseSqlUtcMs(activeDraftRow.expiresAt) > nowDate.getTime());
-
-    if (envelope.intent === "revise" || envelope.intent === "clarify") {
-      if (canReviseCurrent && parsedActiveStructured) {
-        const overrides = toOverridesFromPatch(envelope.draftPatch);
-        const revised = reviseDraft(
-          parsedActiveStructured,
-          parsedMissingFields,
-          overrides,
-          nowDate.getTime()
-        );
-        const nextVersion = Number(activeDraftRow.draftVersion ?? 1) + 1;
-        const newInterpId = crypto.randomUUID();
-        const expiresAt = new Date(nowDate.getTime() + DRAFT_TTL_MINUTES * 60_000).toISOString();
-
-        await conn.query(
-          `UPDATE nlp_interpretations
-              SET supersededAt = NOW(6)
-            WHERE idInterpretation = ? AND idPengguna = ?`,
-          [activeDraftRow.idInterpretation, idPengguna]
-        );
-
-        await conn.query(
-          `INSERT INTO nlp_interpretations
-             (idInterpretation, idPengguna, intent, state, draftVersion, structuredDraft, missingFields, issues, timeZone, referenceAt, expiresAt)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            newInterpId,
-            idPengguna,
-            "CREATE_ACTIVITY",
-            revised.state,
-            nextVersion,
-            JSON.stringify(revised.structuredDraft),
-            JSON.stringify(revised.missingFields),
-            JSON.stringify(revised.issues ?? []),
-            timeZone,
-            toSqlDatetime6(nowDate.toISOString()),
-            toSqlDatetime6(expiresAt),
-          ]
-        );
-
-        await conn.query(
-          `UPDATE ai_conversations
-              SET activeInterpretationId = ?, updatedAt = NOW(6)
-            WHERE idConversation = ? AND idPengguna = ?`,
-          [newInterpId, conversationId, idPengguna]
-        );
-
-        let conflictWarning: TurnDraftPayload["conflictWarning"] | undefined;
-        if (revised.state === "READY" && revised.structuredDraft.waktuMulai) {
-          const busy = await deps.listBusyActivities(conn, idPengguna);
-          const conflicts = pointConflicts(busy, Date.parse(revised.structuredDraft.waktuMulai));
-          if (conflicts.length > 0) {
-            conflictWarning = {
-              hasConflict: true,
-              conflictingActivities: conflicts,
-              suggestions: suggestConflictOptions(
-                busy,
-                revised.structuredDraft.waktuMulai,
-                revised.structuredDraft.reminderTriggerAt,
-                nowDate.getTime()
-              ),
-            };
-          }
-        }
-
-        status = revised.state === "READY" ? "draft_ready" : "needs_clarification";
-        nextDraftPayload = {
-          id: newInterpId,
-          version: nextVersion,
-          state: revised.state,
-          structuredDraft: revised.structuredDraft,
-          missingFields: revised.missingFields,
-          issues: revised.issues,
-          ...(conflictWarning ? { conflictWarning } : {}),
-          expiresAt,
-        };
-      } else {
-        status = "informational";
-      }
-    } else if (envelope.intent === "create" && envelope.newDraft) {
-      const baseDraft: ConversationDraft = {
-        namaAktivitas:
-          typeof envelope.newDraft.namaAktivitas === "string"
-            ? envelope.newDraft.namaAktivitas.trim()
-            : "",
-        waktuMulai:
-          typeof envelope.newDraft.waktuMulai === "string" ? envelope.newDraft.waktuMulai : null,
-        reminderTriggerAt:
-          typeof envelope.newDraft.reminderTriggerAt === "string"
-            ? envelope.newDraft.reminderTriggerAt
-            : null,
-        idKegiatan:
-          typeof envelope.newDraft.idKegiatan === "number" ? envelope.newDraft.idKegiatan : null,
-        catatan:
-          typeof envelope.newDraft.catatan === "string" ? envelope.newDraft.catatan : null,
-      };
-
-      const initialMissing: string[] = [];
-      if (!baseDraft.namaAktivitas || !/[\p{L}\p{N}]/u.test(baseDraft.namaAktivitas)) {
-        initialMissing.push("namaAktivitas");
-      }
-      if (!baseDraft.waktuMulai) {
-        initialMissing.push("waktuMulai");
-      }
-
-      const evaluated = reviseDraft(baseDraft, initialMissing, {}, nowDate.getTime());
-      const nextVersion = activeDraftRow ? Number(activeDraftRow.draftVersion ?? 1) + 1 : 1;
-      const newInterpId = crypto.randomUUID();
-      const expiresAt = new Date(nowDate.getTime() + DRAFT_TTL_MINUTES * 60_000).toISOString();
-
-      if (activeDraftRow && !activeDraftRow.supersededAt && activeDraftRow.state !== "CONFIRMED") {
-        await conn.query(
-          `UPDATE nlp_interpretations
-              SET supersededAt = NOW(6)
-            WHERE idInterpretation = ? AND idPengguna = ?`,
-          [activeDraftRow.idInterpretation, idPengguna]
-        );
-      }
-
-      await conn.query(
-        `INSERT INTO nlp_interpretations
-           (idInterpretation, idPengguna, intent, state, draftVersion, structuredDraft, missingFields, issues, timeZone, referenceAt, expiresAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          newInterpId,
-          idPengguna,
-          "CREATE_ACTIVITY",
-          evaluated.state,
-          nextVersion,
-          JSON.stringify(evaluated.structuredDraft),
-          JSON.stringify(evaluated.missingFields),
-          JSON.stringify(evaluated.issues ?? []),
-          timeZone,
-          toSqlDatetime6(nowDate.toISOString()),
-          toSqlDatetime6(expiresAt),
-        ]
-      );
-
-      await conn.query(
-        `UPDATE ai_conversations
-            SET activeInterpretationId = ?, updatedAt = NOW(6)
-          WHERE idConversation = ? AND idPengguna = ?`,
-        [newInterpId, conversationId, idPengguna]
-      );
-
-      let conflictWarning: TurnDraftPayload["conflictWarning"] | undefined;
-      if (evaluated.state === "READY" && evaluated.structuredDraft.waktuMulai) {
-        const busy = await deps.listBusyActivities(conn, idPengguna);
-        const conflicts = pointConflicts(busy, Date.parse(evaluated.structuredDraft.waktuMulai));
-        if (conflicts.length > 0) {
-          conflictWarning = {
-            hasConflict: true,
-            conflictingActivities: conflicts,
-            suggestions: suggestConflictOptions(
-              busy,
-              evaluated.structuredDraft.waktuMulai,
-              evaluated.structuredDraft.reminderTriggerAt,
-              nowDate.getTime()
-            ),
-          };
-        }
-      }
-
-      status = evaluated.state === "READY" ? "draft_ready" : "needs_clarification";
-      nextDraftPayload = {
-        id: newInterpId,
-        version: nextVersion,
-        state: evaluated.state,
-        structuredDraft: evaluated.structuredDraft,
-        missingFields: evaluated.missingFields,
-        issues: evaluated.issues,
-        ...(conflictWarning ? { conflictWarning } : {}),
-        expiresAt,
-      };
-    } else if (envelope.intent === "unsupported") {
-      status = "unsupported";
-    } else {
-      status = "informational";
-    }
-
-    if (parsed.text) {
-      await conn.query(
-        `INSERT INTO ai_conversation_messages (idConversation, role, contentJson, createdAt)
-         VALUES (?, 'USER', ?, NOW(6))`,
-        [conversationId, JSON.stringify({ text: parsed.text })]
-      );
-    }
-
-    await conn.query(
-      `INSERT INTO ai_conversation_messages (idConversation, role, contentJson, createdAt)
-       VALUES (?, 'ASSISTANT', ?, NOW(6))`,
-      [conversationId, JSON.stringify({ reply: envelope.reply, status, draftVersion: nextDraftPayload?.version ?? null })]
-    );
-
-    const responsePayload: ConversationTurnResponse = {
-      conversationId,
-      turnId,
-      reply: envelope.reply,
-      status,
-      draft: nextDraftPayload,
-      items: [],
-      saved: [],
-      serverTime: nowIso,
-    };
-
-    await conn.query(
-      `INSERT INTO ai_conversation_turns
-         (idTurn, idPengguna, idConversation, clientTurnId, action, requestHash, responseJson, createdAt)
-       VALUES (?, ?, ?, ?, 'message', ?, ?, NOW(6))`,
-      [turnId, idPengguna, conversationId, parsed.clientTurnId, requestHash, JSON.stringify(responsePayload)]
-    );
-
-    return responsePayload;
+async function message(uid:number,turn:Message,model:(ctx:ModelContext)=>Promise<ModelTurn>){
+  // Phase A: short consistent read. No network calls while a connection or owner lock is held.
+  const snap=await ownerTransaction(uid,async db=>{
+    const prior=await replay(db,uid,turn);if(prior)return {prior} as const;
+    const t=turn.conversationId?await owned(db,uid,turn.conversationId):null;
+    if(t&&turn.timeZone&&turn.timeZone!==t.timeZone)fail(409,"TIMEZONE_CHANGED","Start a new conversation to change timezone");
+    const draft=t?await latest(db,t.idConversation):null;
+    if(t)await countMessages(db,t.idConversation,2);
+    const active=isActive(draft)?json<Item[]>(draft.itemsJson):[];
+    const context:ModelContext={text:turn.text??"",timeZone:t?.timeZone??turn.timeZone??"Asia/Jakarta",referenceAt:new Date().toISOString(),recent:t?await recent(db,t.idConversation):[],active,attachments:await attachments(db,uid,turn.attachmentIds)};
+    return {prior:null,t,draft,context} as const;
+  });
+  if(snap.prior)return snap.prior;
+  const {t,draft,context}=snap;
+  if(!context)throw new Error("Missing snapshot");
+  const ack=!!context.active.length&&!context.attachments.length&&isAcknowledgement(context.text);
+  const m=ack?null:await model(context);
+  const proposed=m?applyModel(m,context.active,Date.now()):null;
+  // Phase B: re-acquire owner lock, check the snapshot and all invariants again, then commit.
+  return ownerTransaction(uid,async db=>{
+    const prior=await replay(db,uid,turn);if(prior)return prior;
+    let id:string;let live:Draft|null=null;
+    if(t){id=t.idConversation;const current=await owned(db,uid,id);if(Number(current.turnRevision)!==Number(t.turnRevision))fail(409,"STALE_TURN","Conversation changed; reload and retry with a new turn ID");live=await latest(db,id);if((draft?.idDraft??null)!==(live?.idDraft??null))fail(409,"STALE_DRAFT","Draft changed");if(context.active.length&&!isActive(live))fail(409,"DRAFT_EXPIRED","Draft expired during this turn");await countMessages(db,id,2);}
+    else{const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversations WHERE idPengguna=?",[uid]);if(Number(rows[0].n)>=MAX_THREADS)fail(409,"CONVERSATION_LIMIT","Delete an unused conversation first");id=randomUUID();await db.execute("INSERT INTO ai_conversations (idConversation,idPengguna,title,timeZone,apiVersion,turnRevision,createdAt,updatedAt) VALUES (?,?,?,?,2,0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[id,uid,(turn.text??"Lampiran jadwal").slice(0,100),context.timeZone]);}
+    // Recheck attachment ownership/expiry after the provider call. No raw binary is retained.
+    if(turn.attachmentIds?.length)await attachments(db,uid,turn.attachmentIds);
+    if(proposed){await checkGroups(db,uid,proposed);const draftId=randomUUID(),version=Number(live?.draftVersion??0)+1;const expiry=new Date(Date.now()+TTL).toISOString();await db.execute("INSERT INTO ai_conversation_v2_drafts (idDraft,idConversation,draftVersion,itemsJson,expiresAt,createdAt) VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))",[draftId,id,version,JSON.stringify(proposed),sqlDate(expiry)]);live=await latest(db,id);}
+    const v=await view(db,uid,live);
+    const ready=isActive(live)&&json<Item[]>(live.itemsJson).every(i=>i.state==="READY");
+    let status:string,reply:string;
+    if(ack){status=ready?"awaiting_confirmation":"needs_clarification";reply=ready?"Tinjau jadwal ini, lalu tekan konfirmasi untuk menyimpan.":"Lengkapi detail jadwal yang masih kurang sebelum menyimpan.";}
+    else if(proposed){status=ready?"draft_ready":"needs_clarification";reply=ready?"Draft sudah disiapkan. Tinjau jadwal sebelum menyimpan.":m!.reply;}
+    else{status=m?.intent==="unsupported"?"unsupported":m?.intent==="clarify"||m?.intent==="revise"?"needs_clarification":"informational";reply=m?.reply??"Silakan jelaskan rencanamu.";}
+    const out=resultBase(id,reply,status,v);
+    await db.execute("INSERT INTO ai_conversation_messages (idConversation,role,contentJson,createdAt) VALUES (?,'USER',?,UTC_TIMESTAMP(6)),(?,'ASSISTANT',?,UTC_TIMESTAMP(6))",[id,JSON.stringify({text:turn.text??"[Lampiran]",attachmentIds:turn.attachmentIds??[]}),id,JSON.stringify({reply,status,draftVersion:live?.draftVersion??null})]);
+    await bump(db,uid,id);return saveTurn(db,uid,id,turn,out);
   });
 }
+async function confirm(uid:number,turn:Confirmation,res:Response){return ownerTransaction(uid,async db=>{
+  const prior=await replay(db,uid,turn);if(prior)return prior;
+  const t=await owned(db,uid,turn.conversationId),d=await latest(db,t.idConversation);
+  if(!d||Number(d.draftVersion)!==turn.confirmation.draftVersion)fail(409,"STALE_DRAFT","Draft version is stale");
+  const original=json<Item[]>(d.itemsJson);const selection=turn.confirmation.itemIds??(original.length===1?[original[0].itemId]:[]);
+  const confHash=hash({version:turn.confirmation.draftVersion,itemIds:[...selection].sort(),overrides:turn.confirmation.overrides??{},allowOverlap:false});
+  if(d.confirmedHash){if(d.confirmedHash!==confHash)fail(409,"CONFIRM_PAYLOAD_CONFLICT","Draft already confirmed with another selection or overrides");const saved=json<unknown[]>(d.savedJson);return saveTurn(db,uid,t.idConversation,turn,resultBase(t.idConversation,"Jadwal sudah tersimpan.","saved",await view(db,uid,d),saved,true));}
+  if(!isActive(d))fail(409,"DRAFT_EXPIRED","Draft expired; create a new draft");
+  if(turn.confirmation.allowOverlap)fail(422,"OVERLAP_DISABLED","Conflict overrides are not enabled");
+  const items=selectItems(original,turn.confirmation.itemIds,turn.confirmation.overrides,Date.now());
+  await checkGroups(db,uid,items);const rows=await busy(db,uid,items);
+  for(const i of items){if(pointConflicts(rows,Date.parse(i.structuredDraft.waktuMulai!)).length)fail(409,"SCHEDULE_CONFLICT","Selected activity conflicts with the current schedule");}
+  // Do not block a valid confirmation because the history display limit has been reached.
+  const saved:unknown[]=[];
+  for(const i of items){const a=i.structuredDraft,now=Date.now();if(Date.parse(d.expiresAt)<=now||Date.parse(a.waktuMulai!)<=now||(a.reminderTriggerAt&&Date.parse(a.reminderTriggerAt)<=now))fail(409,"DRAFT_EXPIRED","Draft or reminder time expired");
+    const cursor=await historyCursor(db,uid);
+    const [inserted]=await db.execute<ResultSetHeader>("INSERT INTO Aktivitas (idPengguna,idKegiatan,namaAktivitas,waktuMulai,catatan,status) VALUES (?,?,?,?,?,'TO DO')",[uid,a.idKegiatan,a.namaAktivitas,sqlDate(a.waktuMulai!),a.catatan??null]);
+    await attributeHistory(db,res,cursor,inserted.insertId,"CREATED","NLP_CONFIRM",d.idDraft);
+    let reminder:null|{idReminder:number;idAktivitas:number;triggerAt:string;status:string}=null;
+    if(a.reminderTriggerAt){const [r]=await db.execute<ResultSetHeader>("INSERT INTO activity_reminders (idAktivitas,triggerAt,expiresAt,status,createdAt,updatedAt) VALUES (?,?,NULL,'PENDING',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[inserted.insertId,sqlDate(a.reminderTriggerAt)]);reminder={idReminder:r.insertId,idAktivitas:inserted.insertId,triggerAt:a.reminderTriggerAt,status:"PENDING"};}
+    const [activity]=await db.execute<RowDataPacket[]>(`SELECT ${activityCols} FROM Aktivitas WHERE idAktivitas=? AND idPengguna=?`,[inserted.insertId,uid]);if(!activity[0])throw new Error("Created activity missing");saved.push({itemId:i.itemId,activity:activity[0],reminder});
+  }
+  const [updated]=await db.execute<ResultSetHeader>("UPDATE ai_conversation_v2_drafts SET confirmedHash=?,savedJson=? WHERE idDraft=? AND confirmedHash IS NULL",[confHash,JSON.stringify(saved),d.idDraft]);if(updated.affectedRows!==1)throw new Error("Draft confirmation changed unexpectedly");
+  await bump(db,uid,t.idConversation);const confirmed=await latest(db,t.idConversation);const out=resultBase(t.idConversation,"Jadwal berhasil disimpan.","saved",await view(db,uid,confirmed),saved);
+  await db.execute("INSERT INTO ai_conversation_messages (idConversation,role,contentJson,createdAt) VALUES (?,'ASSISTANT',?,UTC_TIMESTAMP(6))",[t.idConversation,JSON.stringify({reply:out.reply,status:out.status,draftVersion:d.draftVersion,saved})]);
+  return saveTurn(db,uid,t.idConversation,turn,out);
+});}
+export async function executeV2Turn(uid:number,turn:Turn,res:Response,model=callConversationModel){return turn.action==="confirm"?confirm(uid,turn,res):message(uid,turn,model);}
+export async function listV2(uid:number,limit:number,offset:number){const [rows]=await pool.execute<Thread[]>(`SELECT ${threadCols} FROM ai_conversations WHERE idPengguna=? AND apiVersion=2 ORDER BY updatedAt DESC,idConversation LIMIT ? OFFSET ?`,[uid,limit,offset]);return rows;}
+export async function readV2(uid:number,id:string){return ownerTransaction(uid,async db=>{const t=await owned(db,uid,id),d=await latest(db,id);const [rows]=await db.execute<RowDataPacket[]>("SELECT CAST(idMessage AS CHAR) AS idMessage,role,contentJson,DATE_FORMAT(createdAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS createdAt FROM ai_conversation_messages WHERE idConversation=? ORDER BY idMessage ASC LIMIT 101",[id]);return {...t,...await view(db,uid,d),saved:d?.confirmedHash?json(d.savedJson):[],messages:rows.map(r=>({idMessage:r.idMessage,role:r.role,content:json(r.contentJson),createdAt:r.createdAt}))};});}
+export async function deleteV2(uid:number,id:string){await ownerTransaction(uid,async db=>{await owned(db,uid,id);await db.execute("DELETE FROM ai_conversations WHERE idConversation=? AND idPengguna=? AND apiVersion=2",[id,uid]);});}
+export async function storeAttachment(uid:number,sourceType:string,text:string){if(!text.trim()||text.length>4096)fail(422,"INVALID_ATTACHMENT_TEXT","Attachment text must contain 1-4096 characters");return ownerTransaction(uid,async db=>{await db.execute("DELETE FROM ai_conversation_v2_attachments WHERE idPengguna=? AND expiresAt<=UTC_TIMESTAMP(6)",[uid]);const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversation_v2_attachments WHERE idPengguna=?",[uid]);if(Number(rows[0].n)>=30)fail(409,"ATTACHMENT_LIMIT","Wait for existing attachments to expire");const id=randomUUID(),expiresAt=new Date(Date.now()+60*60_000).toISOString();await db.execute("INSERT INTO ai_conversation_v2_attachments (idAttachment,idPengguna,sourceType,extractedText,expiresAt,createdAt) VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))",[id,uid,sourceType,text,sqlDate(expiresAt)]);return {attachmentId:id,sourceType,extractedText:text,requiresReview:true,expiresAt};});}

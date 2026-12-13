@@ -123,7 +123,7 @@ export function parseConversationTurnRequest(
       if (!trimmed && (!attachmentIds || attachmentIds.length === 0)) {
         return invalid("text is required when attachmentIds is empty");
       }
-      if (trimmed && (trimmed.length < 4 || trimmed.length > 500)) {
+      if (trimmed && ((trimmed.length < 4 && !/^(?:ok(?:e|ay)?|ya|sip)[.!?]*$/i.test(trimmed)) || trimmed.length > 500)) {
         return invalid("text must be between 4 and 500 characters");
       }
       if (trimmed) {

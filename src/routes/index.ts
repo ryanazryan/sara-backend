@@ -10,6 +10,7 @@ import reminderRoutes from "./reminder.routes.js";
 import deviceRoutes from "./device.routes.js";
 import notificationRoutes from "./notification.routes.js";
 import nlpRoutes from "./nlp.routes.js";
+import conversationV2Routes from "./conversation-v2.routes.js";
 import smartRoutes from "./smart.routes.js";
 import dashboardRoutes from "./dashboard.routes.js";
 
@@ -26,6 +27,7 @@ router.use("/api/reminders", reminderRoutes);
 router.use("/api/devices", deviceRoutes);
 router.use("/api/notifications", notificationRoutes);
 router.use("/api/ai", nlpRoutes);
+router.use("/api/v2/ai", conversationV2Routes);
 router.use("/api/assistant", smartRoutes);
 router.use("/api/dashboard", dashboardRoutes);
 
