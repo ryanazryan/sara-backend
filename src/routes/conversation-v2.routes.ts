@@ -13,7 +13,12 @@ const uploadAccount=rateLimit({windowMs,limit:5,keyGenerator:(_req,res)=>"v2-upl
 const uploadGlobal=rateLimit({windowMs:60_000,limit:10,keyGenerator:()=>"v2-upload-global",standardHeaders:true,legacyHeaders:false,message:{...limitResponse,retryAfter:60}});
 router.post("/conversation",ip,account,turnV2);
 router.post("/attachments",uploadIp,uploadAccount,uploadGlobal,parseV2Attachment,uploadAttachmentV2);
-router.get("/conversations",listThreadsV2);
+// Read budget is separate from turn/confirmation and media upload budgets.
+const listWindowMs=60_000;
+const listLimitResponse={success:false,code:"CONVERSATION_LIST_RATE_LIMITED",message:"Too many list requests; retry later",retryAfter:60};
+const listIp=rateLimit({windowMs:listWindowMs,limit:120,standardHeaders:true,legacyHeaders:false,message:listLimitResponse});
+const listAccount=rateLimit({windowMs:listWindowMs,limit:60,keyGenerator:(_req,res)=>"v2-list:"+String(res.locals.authUserId),standardHeaders:true,legacyHeaders:false,message:listLimitResponse});
+router.get("/conversations",listIp,listAccount,listThreadsV2);
 router.get("/conversations/:id",readThreadV2);
 router.delete("/conversations/:id",ip,account,deleteThreadV2);
 export default router;

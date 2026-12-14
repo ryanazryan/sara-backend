@@ -25,7 +25,11 @@ export const turnV2=respond(async(req,res)=>{
   }
   const data=await executeV2Turn(uid(res),turn,res);res.status(200).json({success:true,data});
 });
-export const listThreadsV2=respond(async(req,res)=>{const p=parsePagination(req.query);if(!p.ok)fail(422,"INVALID_INPUT",p.message);const {limit,offset}=p.data;const data=await listV2(uid(res),limit,offset);res.json({success:true,data,pagination:{limit,offset,count:data.length}});});
+export const listThreadsV2=respond(async(req,res)=>{
+  const p=parsePagination(req.query);if(!p.ok)fail(422,"INVALID_INPUT",p.message);
+  const raw=req.query.q;if(raw!==undefined&&(typeof raw!=="string"||raw.length>100))fail(422,"INVALID_INPUT","q must be a string of at most 100 characters");
+  const {limit,offset}=p.data;const result=await listV2(uid(res),limit,offset,typeof raw==="string"?raw.trim():"");res.json({success:true,...result});
+});
 export const readThreadV2=respond(async(req,res)=>{res.json({success:true,data:await readV2(uid(res),threadId(req))});});
 export const deleteThreadV2=respond(async(req,res)=>{await deleteV2(uid(res),threadId(req));res.status(204).end();});
 export const parseV2Attachment:RequestHandler=(req,res,next)=>{
