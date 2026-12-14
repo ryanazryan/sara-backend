@@ -3447,7 +3447,8 @@
               ]
             },
             "header": [],
-            "url": "{{baseUrl}}/v2/ai/conversations"
+            "url": "{{baseUrl}}/v2/ai/conversations?limit=20&offset=0&q=",
+            "description": "Owned V2 list. Optional q matches title or latest displayable preview. Use pagination.nextOffset until hasMore is false. Refresh after new turns or deletion. Fields: lastMessage, messageCount, draftCount, status, hasConflicts, sourceType."
           }
         },
         {

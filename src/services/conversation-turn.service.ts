@@ -7,6 +7,7 @@ import { lockScheduleOwner } from "./schedule-consistency.service.js";
 import { historyCursor, attributeHistory } from "./history-actor.service.js";
 import { busyEndSql, busyStatusSql } from "./schedule-conflict.service.js";
 import { pointConflicts, type BusyActivity } from "./conversation-draft.service.js";
+import { internalConflicts } from "./nlp-batch-confirm.service.js";
 import { type ParsedConversationTurnRequest } from "../validators/conversation-turn.validators.js";
 import { applyModel, fail, hash, isAcknowledgement, json, previewItems, selectItems, sqlDate, type Item, type ModelTurn } from "./conversation-v2-domain.service.js";
 import { callConversationModel, type ModelContext } from "./conversation-v2-model.service.js";
@@ -85,7 +86,7 @@ async function message(uid:number,turn:Message,model:(ctx:ModelContext)=>Promise
     else if(proposed){status=ready?"draft_ready":"needs_clarification";reply=ready?"Draft sudah disiapkan. Tinjau jadwal sebelum menyimpan.":m!.reply;}
     else{status=m?.intent==="unsupported"?"unsupported":m?.intent==="clarify"||m?.intent==="revise"?"needs_clarification":"informational";reply=m?.reply??"Silakan jelaskan rencanamu.";}
     const out=resultBase(id,reply,status,v);
-    await db.execute("INSERT INTO ai_conversation_messages (idConversation,role,contentJson,createdAt) VALUES (?,'USER',?,UTC_TIMESTAMP(6)),(?,'ASSISTANT',?,UTC_TIMESTAMP(6))",[id,JSON.stringify({text:turn.text??"[Lampiran]",attachmentIds:turn.attachmentIds??[]}),id,JSON.stringify({reply,status,draftVersion:live?.draftVersion??null})]);
+    await db.execute("INSERT INTO ai_conversation_messages (idConversation,role,contentJson,createdAt) VALUES (?,'USER',?,UTC_TIMESTAMP(6)),(?,'ASSISTANT',?,UTC_TIMESTAMP(6))",[id,JSON.stringify({text:turn.text??"[Lampiran]",attachmentIds:turn.attachmentIds??[],sourceTypes:context.attachments.map(a=>a.sourceType)}),id,JSON.stringify({reply,status,draftVersion:live?.draftVersion??null})]);
     await bump(db,uid,id);return saveTurn(db,uid,id,turn,out);
   });
 }
@@ -117,7 +118,87 @@ async function confirm(uid:number,turn:Confirmation,res:Response){return ownerTr
   return saveTurn(db,uid,t.idConversation,turn,out);
 });}
 export async function executeV2Turn(uid:number,turn:Turn,res:Response,model=callConversationModel){return turn.action==="confirm"?confirm(uid,turn,res):message(uid,turn,model);}
-export async function listV2(uid:number,limit:number,offset:number){const [rows]=await pool.execute<Thread[]>(`SELECT ${threadCols} FROM ai_conversations WHERE idPengguna=? AND apiVersion=2 ORDER BY updatedAt DESC,idConversation LIMIT ? OFFSET ?`,[uid,limit,offset]);return rows;}
+// List projections are owner-scoped and use the same occupancy rule as confirmation.
+type ListStatus = "saved"|"conflict"|"needs_clarification"|"draft_ready"|"awaiting_confirmation"|"expired"|"informational"|"unsupported";
+type ListSource = "TEXT"|"IMAGE"|"DOCUMENT"|"VOICE"|"MIXED"|"ATTACHMENT";
+type ListRow = Thread & {messageCount:number|string; lastRole:"USER"|"ASSISTANT"|null; lastContent:unknown; lastAt:string|null; mediaContent:unknown};
+const listMediaTypes = new Set<string>(["IMAGE","DOCUMENT","VOICE"]);
+function listContent(raw:unknown):Record<string,unknown> {
+  return raw==null?{}:json<Record<string,unknown>>(raw);
+}
+function listAttachmentIds(content:Record<string,unknown>):string[] {
+  return Array.isArray(content.attachmentIds)?content.attachmentIds.filter((x):x is string=>typeof x==="string").slice(0,10):[];
+}
+function listPreview(role:ListRow["lastRole"],content:Record<string,unknown>,createdAt:string|null) {
+  if(!role||!createdAt)return null;
+  // Do not expose an attachment's extraction or embedded saved objects in a list.
+  const raw=role==="USER"?(listAttachmentIds(content).length?"[Lampiran]":content.text):content.reply;
+  const normalized=typeof raw==="string"?raw.replace(/\s+/gu," ").trim():"";
+  const chars=Array.from(normalized);
+  return {role,text:chars.length>160?chars.slice(0,159).join("")+"…":normalized,createdAt};
+}
+function listStoredTypes(content:Record<string,unknown>):unknown[]|null {
+  const ids=listAttachmentIds(content),types=content.sourceTypes;
+  return Array.isArray(types)&&types.length===ids.length&&types.every(x=>typeof x==="string"&&listMediaTypes.has(x))?types:null;
+}
+function listSource(content:Record<string,unknown>,sources:Map<string,string>):ListSource {
+  const ids=listAttachmentIds(content);if(!ids.length)return "TEXT";
+  const types=listStoredTypes(content)??ids.map(id=>sources.get(id));
+  if(types.some(x=>typeof x!=="string"||!listMediaTypes.has(x)))return "ATTACHMENT";
+  const distinct=[...new Set(types)];return distinct.length>1?"MIXED":distinct[0] as ListSource;
+}
+async function listLegacySources(db:PoolConnection,uid:number,contents:Record<string,unknown>[]) {
+  const ids=[...new Set(contents.flatMap(c=>listStoredTypes(c)===null?listAttachmentIds(c):[]))];
+  const sources=new Map<string,string>();if(!ids.length)return sources;
+  const [rows]=await db.execute<RowDataPacket[]>(`SELECT idAttachment,sourceType FROM ai_conversation_v2_attachments WHERE idPengguna=? AND expiresAt>UTC_TIMESTAMP(6) AND idAttachment IN (${ids.map(()=>"?").join(",")})`,[uid,...ids]);
+  for(const row of rows)sources.set(String(row.idAttachment),String(row.sourceType));return sources;
+}
+async function listLatestDrafts(db:PoolConnection,ids:string[]) {
+  const drafts=new Map<string,Draft>();if(!ids.length)return drafts;
+  // IDs come exclusively from the owned V2 page above, within the same transaction.
+  const [rows]=await db.execute<(Draft&{idConversation:string})[]>(`SELECT d.idConversation,${draftCols} FROM ai_conversation_v2_drafts d WHERE d.idConversation IN (${ids.map(()=>"?").join(",")}) AND d.draftVersion=(SELECT MAX(v.draftVersion) FROM ai_conversation_v2_drafts v WHERE v.idConversation=d.idConversation)`,ids);
+  for(const row of rows)drafts.set(row.idConversation,row);return drafts;
+}
+async function listBusyStarts(db:PoolConnection,uid:number,items:Item[]) {
+  const starts=[...new Set(items.flatMap(i=>i.structuredDraft.waktuMulai?[sqlDate(i.structuredDraft.waktuMulai)]:[]))];
+  if(!starts.length)return new Set<string>();
+  // One bounded parameterized query for the page, not a query per draft item.
+  const [rows]=await db.execute<RowDataPacket[]>(`SELECT p.startAt FROM JSON_TABLE(?, '$[*]' COLUMNS (startAt VARCHAR(19) PATH '$')) AS p WHERE EXISTS (SELECT 1 FROM Aktivitas WHERE idPengguna=? AND ${busyStatusSql} AND waktuMulai IS NOT NULL AND waktuMulai<DATE_ADD(CAST(p.startAt AS DATETIME), INTERVAL 15 MINUTE) AND (${busyEndSql})>CAST(p.startAt AS DATETIME))`,[JSON.stringify(starts),uid]);
+  return new Set<string>(rows.map(r=>String(r.startAt)));
+}
+function listHasConflicts(items:Item[],busyStarts:Set<string>):boolean {
+  return Object.values(internalConflicts(items)).some(ids=>ids.length>0)||items.some(i=>!!i.structuredDraft.waktuMulai&&busyStarts.has(sqlDate(i.structuredDraft.waktuMulai)));
+}
+export async function listV2(uid:number,limit:number,offset:number,q="") {
+  // Shared owner lock provides a coherent snapshot of thread, draft and schedule.
+  // Account quota is 100 threads; only the requested page receives conflict checks.
+  return ownerTransaction(uid,async db=>{
+    const [rows]=await db.execute<ListRow[]>(`SELECT t.idConversation,t.title,t.timeZone,t.turnRevision,
+      DATE_FORMAT(t.createdAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS createdAt,DATE_FORMAT(t.updatedAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS updatedAt,
+      (SELECT COUNT(*) FROM ai_conversation_messages c WHERE c.idConversation=t.idConversation) AS messageCount,
+      m.role AS lastRole,m.contentJson AS lastContent,DATE_FORMAT(m.createdAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS lastAt,
+      (SELECT a.contentJson FROM ai_conversation_messages a WHERE a.idConversation=t.idConversation AND a.role='USER' AND COALESCE(JSON_LENGTH(JSON_EXTRACT(a.contentJson,'$.attachmentIds')),0)>0 ORDER BY a.idMessage DESC LIMIT 1) AS mediaContent
+      FROM ai_conversations t LEFT JOIN ai_conversation_messages m ON m.idMessage=(SELECT l.idMessage FROM ai_conversation_messages l WHERE l.idConversation=t.idConversation ORDER BY l.idMessage DESC LIMIT 1)
+      WHERE t.idPengguna=? AND t.apiVersion=2 ORDER BY t.updatedAt DESC,t.idConversation ASC`,[uid]);
+    const normalize=(s:string)=>s.normalize("NFKC").toLocaleLowerCase("id-ID");const needle=normalize(q);
+    const matched=rows.map(row=>({row,content:listContent(row.lastContent),lastMessage:listPreview(row.lastRole,listContent(row.lastContent),row.lastAt)}))
+      .filter(x=>!needle||normalize(x.row.title).includes(needle)||normalize(x.lastMessage?.text??"").includes(needle));
+    const page=matched.slice(offset,offset+limit);
+    const drafts=await listLatestDrafts(db,page.map(x=>x.row.idConversation));
+    const prepared=page.map(x=>{const d=drafts.get(x.row.idConversation)??null,active=isActive(d);return {...x,d,active,items:active?json<Item[]>(d.itemsJson):[]};});
+    const busyStarts=await listBusyStarts(db,uid,prepared.flatMap(x=>x.items));
+    const sources=await listLegacySources(db,uid,page.map(x=>listContent(x.row.mediaContent)));
+    const data=[];
+    for(const {row,content,lastMessage,d,active,items} of prepared) {
+      const hasConflicts=active&&listHasConflicts(items,busyStarts);
+      const status:ListStatus=d?.confirmedHash?"saved":d&&!active?"expired":hasConflicts?"conflict":active&&items.some(i=>i.state!=="READY")?"needs_clarification":active?(content.status==="awaiting_confirmation"?"awaiting_confirmation":"draft_ready"):content.status==="unsupported"?"unsupported":content.status==="needs_clarification"?"needs_clarification":"informational";
+      data.push({idConversation:row.idConversation,title:row.title,timeZone:row.timeZone,turnRevision:Number(row.turnRevision),createdAt:row.createdAt,updatedAt:row.updatedAt,lastMessage,messageCount:Number(row.messageCount),draftCount:items.length,status,hasConflicts,sourceType:listSource(listContent(row.mediaContent),sources)});
+    }
+    const total=matched.length,hasMore=offset+data.length<total;
+    return {data,pagination:{limit,offset,count:data.length,total,hasMore,nextOffset:hasMore?offset+data.length:null}};
+  });
+}
+
 export async function readV2(uid:number,id:string){return ownerTransaction(uid,async db=>{const t=await owned(db,uid,id),d=await latest(db,id);const [rows]=await db.execute<RowDataPacket[]>("SELECT CAST(idMessage AS CHAR) AS idMessage,role,contentJson,DATE_FORMAT(createdAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS createdAt FROM ai_conversation_messages WHERE idConversation=? ORDER BY idMessage ASC LIMIT 101",[id]);return {...t,...await view(db,uid,d),saved:d?.confirmedHash?json(d.savedJson):[],messages:rows.map(r=>({idMessage:r.idMessage,role:r.role,content:json(r.contentJson),createdAt:r.createdAt}))};});}
 export async function deleteV2(uid:number,id:string){await ownerTransaction(uid,async db=>{await owned(db,uid,id);await db.execute("DELETE FROM ai_conversations WHERE idConversation=? AND idPengguna=? AND apiVersion=2",[id,uid]);});}
 export async function storeAttachment(uid:number,sourceType:string,text:string){if(!text.trim()||text.length>4096)fail(422,"INVALID_ATTACHMENT_TEXT","Attachment text must contain 1-4096 characters");return ownerTransaction(uid,async db=>{await db.execute("DELETE FROM ai_conversation_v2_attachments WHERE idPengguna=? AND expiresAt<=UTC_TIMESTAMP(6)",[uid]);const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversation_v2_attachments WHERE idPengguna=?",[uid]);if(Number(rows[0].n)>=30)fail(409,"ATTACHMENT_LIMIT","Wait for existing attachments to expire");const id=randomUUID(),expiresAt=new Date(Date.now()+60*60_000).toISOString();await db.execute("INSERT INTO ai_conversation_v2_attachments (idAttachment,idPengguna,sourceType,extractedText,expiresAt,createdAt) VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))",[id,uid,sourceType,text,sqlDate(expiresAt)]);return {attachmentId:id,sourceType,extractedText:text,requiresReview:true,expiresAt};});}
