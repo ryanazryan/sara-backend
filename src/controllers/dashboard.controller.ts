@@ -18,7 +18,7 @@ export async function dashboardOverview(req:Request,res:Response):Promise<void>{
   const data=await readSnapshot(async db=>{
     const [counts]=await db.execute<SummaryRow[]>(`SELECT COUNT(*) AS totalToday,COALESCE(SUM(a.status='DONE'),0) AS completedToday,COALESCE(SUM(${pending}),0) AS pendingToday,COALESCE(SUM(a.status='CANCELLED'),0) AS cancelledToday,COALESCE(SUM(${pending} AND COALESCE(a.waktuSelesai,a.waktuMulai) < ?),0) AS overdueToday FROM Aktivitas a WHERE ${todayWhere}`,[at,owner,to,from,from]);
     const [today]=await db.execute<RowDataPacket[]>(`SELECT ${columns} FROM Aktivitas a WHERE ${todayWhere} ORDER BY a.waktuMulai,a.idAktivitas LIMIT ?`,[at,owner,to,from,from,todayLimit]);
-    const [upcoming]=await db.execute<RowDataPacket[]>(`SELECT ${columns} FROM Aktivitas a WHERE a.idPengguna=? AND a.waktuMulai>=? AND ${pending} ORDER BY a.waktuMulai,a.idAktivitas LIMIT ?`,[at,owner,to,upcomingLimit]);
+    const [upcoming]=await db.execute<RowDataPacket[]>(`SELECT ${columns} FROM Aktivitas a WHERE a.idPengguna=? AND a.waktuMulai>=? AND ${pending} ORDER BY a.waktuMulai,a.idAktivitas LIMIT ?`,[at,owner,at,upcomingLimit]);
     const count=counts[0];
     const map=(rows:RowDataPacket[])=>rows.map(row=>({...row,hasReminder:Boolean(row.hasReminder)}));
     return {date:bounds.date,timeZone,range:{from:bounds.from,to:bounds.to},generatedAt:now.toISOString(),summary:{totalToday:Number(count.totalToday),completedToday:Number(count.completedToday),pendingToday:Number(count.pendingToday),cancelledToday:Number(count.cancelledToday),overdueToday:Number(count.overdueToday)},todayActivities:map(today),upcomingActivities:map(upcoming),unreadNotificationCount:await unreadInboxCount(db,owner),weeklyRhythm:await readWeeklyRhythm(db,owner,timeZone,now)};
