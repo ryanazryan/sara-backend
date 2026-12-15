@@ -1996,7 +1996,7 @@ paths:
     get:
       tags: [Dashboard]
       summary: "Read aggregated agenda and notification badge"
-      description: "Exact daily counters, capped previews, upcoming pending activities and Monday-Sunday weekly rhythm grouped by local activity start date. Weekly counts are not capped. See docs/WEEKLY_RHYTHM_V1.md."
+      description: "Exact daily counters, capped previews, upcoming pending activities starting at or after request time (including today, UTC second precision), and Monday-Sunday weekly rhythm grouped by local activity start date. Weekly counts are not capped. See docs/WEEKLY_RHYTHM_V1.md."
       operationId: getDashboardOverview
       parameters:
       - {"name":"timeZone","in":"query","required":true,"schema":{"type":"string","example":"Asia/Makassar"},"description":"IANA timezone"}

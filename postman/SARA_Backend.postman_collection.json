@@ -2550,7 +2550,7 @@
               }
             ],
             "url": "{{baseUrl}}/dashboard/overview?timeZone=Asia%2FMakassar",
-            "description": "Includes data.weeklyRhythm: seven local start-date buckets from Monday to Sunday. See docs/WEEKLY_RHYTHM_V1.md."
+            "description": "data.upcomingActivities includes pending activities starting at or after request time, including today and later, ordered by start then ID. Excludes already-started, unscheduled, DONE and CANCELLED activities. Includes data.weeklyRhythm: seven local start-date buckets from Monday to Sunday. See docs/WEEKLY_RHYTHM_V1.md."
           },
           "response": [],
           "event": [

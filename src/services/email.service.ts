@@ -1,4 +1,5 @@
 import { renderOtpEmail } from "./otp-email-template.service.js";
+import { otpEmailAttachments } from "./otp-email-assets.service.js";
 import { Resend } from "resend";
 
 async function sendOtpEmail(to: string, code: string, purpose: "VERIFY_EMAIL" | "RESET_PASSWORD"): Promise<void> {
@@ -12,8 +13,9 @@ async function sendOtpEmail(to: string, code: string, purpose: "VERIFY_EMAIL" | 
     to,
     subject: purpose === "VERIFY_EMAIL" ? "Verifikasi email SARA" : "Reset password SARA",
     html: renderOtpEmail(code,purpose),
+    attachments: otpEmailAttachments(),
     text: purpose === "VERIFY_EMAIL"
-      ? `Kode verifikasi SARA Anda: ${code}\nKode berlaku 5 menit.\nAbaikan jika Anda tidak membuat akun SARA.`
+      ? `Kode verifikasi SARA Anda: ${code}\nKode berlaku 5 menit. Jangan bagikan kode ini.\nAbaikan jika Anda tidak membuat akun SARA.`
       : `Kode reset password SARA Anda: ${code}\nKode berlaku 5 menit. Jangan bagikan kode ini.\nAbaikan jika Anda tidak meminta reset password.`,
   });
   if (error) throw new Error("Resend rejected OTP email");
