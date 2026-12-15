@@ -8,12 +8,26 @@ export function renderOtpEmail(code: string, purpose: "VERIFY_EMAIL" | "RESET_PA
   // Inline CID artwork for decoration; OTP and security copy stay live, selectable text.
   return `<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>${title}</title>
+<!--[if !mso]><!-->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@400..800&amp;display=swap">
+<!--<![endif]-->
+<!--[if mso]>
 <style>
+body,table,td,h1,p,span,div,strong {
+  font-family:Arial,Helvetica,sans-serif!important;
+}
+</style>
+<![endif]-->
+<style>
+body,table,td,h1,p,span,div,strong {
+  font-family:Saira,Arial,Helvetica,sans-serif;
+}
+
 @media only screen and (max-width:480px){
  .outer{padding:10px 6px!important}.inset{padding-left:18px!important;padding-right:18px!important}.header-inset{padding-left:18px!important}.header-logo{width:112px!important}.header-tag{font-size:10px!important;padding-left:0!important}.header-logo-cell{padding-right:9px!important}.header-wave{width:48px!important;height:78px!important}.title{font-size:25px!important}.body-copy{font-size:14px!important}.otp-code{font-size:30px!important;letter-spacing:6px!important}.security-text{font-size:12px!important;padding-left:10px!important}.security-icon{width:46px!important}.footer-logo{width:87px!important}.footer-copy{font-size:10px!important}.footer-leaf{width:38px!important;height:auto!important}
 }
 </style></head>
-<body style="margin:0;padding:0;background:#F8FAF7;color:#171717;font-family:Arial,Helvetica,sans-serif;-webkit-text-size-adjust:100%;">
+<body style="margin:0;padding:0;background:#F8FAF7;color:#171717;font-family:Saira,Arial,Helvetica,sans-serif;-webkit-text-size-adjust:100%;">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#F8FAF7"><tr><td class="outer" align="center" style="padding:24px 12px;">
 <!--[if mso]><table role="presentation" width="600" cellspacing="0" cellpadding="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#F8FAF7" style="max-width:600px;border-radius:18px;overflow:hidden;box-shadow:0 8px 28px rgba(18,94,77,.07);">
