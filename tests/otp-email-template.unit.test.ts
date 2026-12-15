@@ -12,7 +12,12 @@ test("branded verification and recovery emails keep OTP selectable and retain ex
     assert.match(html, /Jangan bagikan kode/);
     assert.match(html, /Jika Anda tidak meminta kode ini/);
     for (const color of ["#125E4D", "#E6F0E8", "#F8FAF7"]) assert.ok(html.includes(color));
-    assert.doesNotMatch(html, /<script|https?:\/\/|data:image|<form/i);
+    assert.ok(html.includes("<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Saira:wght@400..800&amp;display=swap\">"));
+    assert.ok(html.includes("font-family:Saira,Arial,Helvetica,sans-serif;"));
+    assert.doesNotMatch(
+      html.replace("<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Saira:wght@400..800&amp;display=swap\">", ""),
+      /<script|https?:\/\/|data:image|<form/i
+    );
     const cids = new Set([...html.matchAll(/src="cid:([^"]+)"/g)].map(m => m[1]));
     const assets = otpEmailAttachments();
     assert.deepEqual([...cids].sort(), assets.map(a => a.contentId).sort());
