@@ -11,8 +11,8 @@ import { transcribeVoice, VoiceError } from "../services/voice.service.js";
 import { MediaError, type MediaType } from "../validators/multimodal.validators.js";
 const uid=(res:Response)=>res.locals.authUserId as number;
 function threadId(req:Request){const id=req.params.id;if(!validInterpretationId(id))fail(422,"INVALID_ID","Invalid conversation ID");return id.toLowerCase();}
-function respond(fn:(req:Request,res:Response)=>Promise<void>):RequestHandler{return async(req,res)=>{try{await fn(req,res);}catch(e){if(e instanceof TurnError||e instanceof VoiceError||e instanceof MediaError){const retry=e.status===429||e.status===503?30:undefined;if(retry)res.setHeader("Retry-After",String(retry));res.status(e.status).json({success:false,code:e.code,message:e.message,...(retry?{retryAfter:retry}:{})});return;}throw e;}};}
-export const v2Enabled:RequestHandler=(_req,res,next)=>{if(process.env.CONVERSATION_V2_ENABLED!=="true"){res.status(503).json({success:false,code:"CONVERSATION_V2_DISABLED",message:"Conversation V2 is disabled"});return;}next();};
+function respond(fn:(req:Request,res:Response)=>Promise<void>):RequestHandler{return async(req,res)=>{try{await fn(req,res);}catch(e){if(e instanceof TurnError||e instanceof VoiceError||e instanceof MediaError){res.locals.errorCode=e.code;const retry=e.status===429||e.status===503?30:undefined;if(retry)res.setHeader("Retry-After",String(retry));res.status(e.status).json({success:false,code:e.code,message:e.message,...(retry?{retryAfter:retry}:{})});return;}throw e;}};}
+export const v2Enabled:RequestHandler=(_req,res,next)=>{if(process.env.CONVERSATION_V2_ENABLED!=="true"){res.locals.errorCode="CONVERSATION_V2_DISABLED";res.status(503).json({success:false,code:"CONVERSATION_V2_DISABLED",message:"Conversation V2 is disabled"});return;}next();};
 export const turnV2=respond(async(req,res)=>{
   const p=parseConversationTurnRequest(req.body);if(!p.ok)fail(422,"INVALID_INPUT",p.message);const turn=p.data;
   turn.clientTurnId=turn.clientTurnId.toLowerCase();if(turn.conversationId)turn.conversationId=turn.conversationId.toLowerCase();
@@ -34,11 +34,11 @@ export const readThreadV2=respond(async(req,res)=>{res.json({success:true,data:a
 export const deleteThreadV2=respond(async(req,res)=>{await deleteV2(uid(res),threadId(req));res.status(204).end();});
 export const parseV2Attachment:RequestHandler=(req,res,next)=>{
   const mime=(req.get("Content-Type")??"").trim().toLowerCase();
-  if((req.get("Content-Encoding")??"identity").toLowerCase()!=="identity"){res.status(415).json({success:false,code:"MEDIA_TYPE",message:"Unsupported Content-Encoding"});return;}
+  if((req.get("Content-Encoding")??"identity").toLowerCase()!=="identity"){res.locals.errorCode="MEDIA_TYPE";res.status(415).json({success:false,code:"MEDIA_TYPE",message:"Unsupported Content-Encoding"});return;}
   if(mime==="audio/wav"){readVoiceAudio(req,res,next);return;}
   if(mime==="application/pdf"){readMedia("DOCUMENT")(req,res,next);return;}
   if(["image/jpeg","image/png","image/webp"].includes(mime)){readMedia("IMAGE")(req,res,next);return;}
-  res.status(415).json({success:false,code:"MEDIA_TYPE",message:"Use audio/wav, image/jpeg, image/png, image/webp or application/pdf"});
+  res.locals.errorCode="MEDIA_TYPE";res.status(415).json({success:false,code:"MEDIA_TYPE",message:"Use audio/wav, image/jpeg, image/png, image/webp or application/pdf"});
 };
 export const uploadAttachmentV2=respond(async(req,res)=>{
   const audio=req.get("Content-Type")?.trim().toLowerCase()==="audio/wav";

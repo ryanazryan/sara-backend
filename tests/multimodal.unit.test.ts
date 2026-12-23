@@ -16,7 +16,7 @@ test("bounded media validation checks actual type, dimensions and structure",()=
   assert.throws(()=>validateMedia(Buffer.alloc(MAX_MEDIA_BYTES+1),"image/png"),isError(413));
   assert.throws(()=>validateMedia(png.subarray(0,png.length-8),"image/png"),isError(422));
   assert.throws(()=>validateMedia(pdf.subarray(0,pdf.length-8),"application/pdf"),isError(422));
-  const huge=Buffer.from(png);huge.writeUInt32BE(100000,16);assert.throws(()=>validateMedia(huge,"image/png"),isError(422));
+  const huge=Buffer.from(png);huge.writeUInt32BE(100000,16);assert.throws(()=>validateMedia(huge,"image/png"),isError(422,"MEDIA_DIMENSIONS"));
   assert.throws(()=>validateMedia(Buffer.alloc(0),"image/jpeg"),isError(422));
 });
 test("strict provider envelope rejects invalid schema, tool calls, truncation and blank text",()=>{

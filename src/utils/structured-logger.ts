@@ -6,7 +6,7 @@ export type LogLevel = "info" | "warn" | "error";
 
 const allowedKeys = [
   "requestId", "method", "route", "statusCode", "durationMs",
-  "errorType", "signal", "port", "exitCode",
+  "errorType", "errorCode", "signal", "port", "exitCode",
   "due", "expired", "queued", "accepted", "retried", "failed", "skipped",
 ] as const;
 
@@ -20,7 +20,9 @@ export function formatLog(
   const safe: Record<string, string | number> = {};
   for (const key of allowedKeys) {
     const value = attributes[key];
-    if (typeof value === "string") safe[key] = value.slice(0, 128);
+    if (key === "errorCode") {
+      if (typeof value === "string" && /^[A-Z][A-Z0-9_]{0,79}$/.test(value)) safe[key] = value;
+    } else if (typeof value === "string") safe[key] = value.slice(0, 128);
     else if (typeof value === "number" && Number.isFinite(value)) safe[key] = value;
   }
   const safeEvent = /^[a-z][a-z0-9_.-]{0,79}$/.test(event) ? event : "unknown_event";

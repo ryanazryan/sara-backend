@@ -16,7 +16,8 @@ export function mediaType(value: unknown, source: SourceType): MediaType | null 
   return mime === "image/jpeg" || mime === "image/png" || mime === "image/webp" ? mime : null;
 }
 function dimensions(w: number, h: number) {
-  if (!w || !h || w > 8192 || h > 8192 || w * h > MAX_IMAGE_PIXELS) throw invalid();
+  if (!w || !h) throw invalid();
+  if (w > 8192 || h > 8192 || w * h > MAX_IMAGE_PIXELS) throw new MediaError(422,"MEDIA_DIMENSIONS","Image exceeds 16 megapixels or 8192 pixels per side; resize and retry");
 }
 function png(b: Buffer) {
   if (b.length < 45 || !b.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) || b.readUInt32BE(8) !== 13 || ascii(b, 12, 16) !== "IHDR") throw invalid();

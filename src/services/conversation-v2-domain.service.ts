@@ -88,4 +88,5 @@ export function previewItems(items: Item[], busy: BusyActivity[], now: number) {
   return items.map(i=>{const d=i.structuredDraft;const start=d.waktuMulai;const conflicts=start?pointConflicts(busy,Date.parse(start)):[];
     return {...i,conflicts,conflictingItemIds:internal[i.itemId]??[],options:start?suggestConflictOptions(busy,start,d.reminderTriggerAt,now):[]};});
 }
-export const isAcknowledgement=(s:string)=>/^(?:ok(?:e|ay)?|baik|sip|siap|setuju|ya|simpan(?: saja)?|lanjut(?:kan)?)[.!?]*$/i.test(s.trim());
+// Only standalone affirmative replies qualify; never treat a negative or a compound instruction as confirmation.
+export const isAcknowledgement = (s: string) => /^(?:ok(?:e|ay)?|baik(?:lah)?|sip|siap|setuju|i?ya|y|yup|yep|yes|betul|benar|simpan(?: saja)?|lanjut(?:kan)?)[.!?]*$/i.test(s.trim());

@@ -31,3 +31,10 @@ test("untrusted event names are replaced, and unsupported metadata types are dis
   assert.equal(typeof parsed.errorType, "string");
   assert.equal((parsed.errorType as string).length, 128);
 });
+
+test("chatbot error code logging is allowlisted; raw prompts and arbitrary code strings are excluded", () => {
+  const good=JSON.parse(formatLog("info","http.completed",{errorCode:"MEDIA_EMPTY",body:{prompt:"private"}}));
+  assert.equal(good.errorCode,"MEDIA_EMPTY");assert.equal(good.body,undefined);
+  const bad=JSON.parse(formatLog("info","http.completed",{errorCode:"private message with spaces"}));
+  assert.equal(bad.errorCode,undefined);
+});

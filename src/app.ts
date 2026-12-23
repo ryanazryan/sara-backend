@@ -29,7 +29,7 @@ app.use((req, res, next) => {
     const route = typeof req.route?.path === "string" ? req.route.path : "unmatched";
     const elapsed = Number(process.hrtime.bigint() - startedAt) / 1e6;
     writeLog(res.statusCode >= 500 ? "error" : "info", "http.completed", {
-      requestId, method: req.method, route, statusCode: res.statusCode,
+      requestId, method: req.method, route, statusCode: res.statusCode, errorCode: res.locals.errorCode,
       durationMs: Math.round(elapsed),
     });
   });
