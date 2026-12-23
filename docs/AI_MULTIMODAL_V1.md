@@ -19,3 +19,5 @@ Media validation is lightweight container/signature validation, not a full decod
 ## Local smoke
 
 Enable only in local process, not committed env. Test with synthetic PNG and PDF. Review output manually; verify no DB writes, then use existing NLP preview and confirmation if desired. Mock provider in regression. Never print the API key, provider raw errors, or private extracted text in logs.
+
+Diagnostics: HTTP 422 `MEDIA_DIMENSIONS` identifies files exceeding 16 megapixels or 8192 pixels on either side; `MEDIA_INVALID` identifies other invalid/unsupported structures. `MEDIA_EMPTY` and `MEDIA_TEXT_TOO_LONG` retain their distinct meanings. Controller-owned codes appear in `http.completed.errorCode` without raw file contents or extracted text. V1 limits are unchanged; new conversation clients should use the V2 attachment flow described in `AI_CONVERSATION_V2.md`.

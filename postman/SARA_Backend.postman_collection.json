@@ -3360,6 +3360,7 @@
               }
             ],
             "url": "{{baseUrl}}/v2/ai/conversation",
+            "description": "V2 message supports 1-4096 trimmed characters, including Iya; text is optional with attachmentIds. Upload raw bytes first, then send attachmentIds and optional caption. For user-corrected OCR, add attachmentReviews: [{\"attachmentId\": \"<uploaded UUID>\", \"extractedText\": \"reviewed text\"}]. Combined effective attachment text must not exceed 4096. Retry the same request with the same clientTurnId; only explicit confirm writes activities.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"conversationId\": null,\n  \"clientTurnId\": \"{{$guid}}\",\n  \"action\": \"message\",\n  \"text\": \"Besok belajar algoritma jam 10.00\",\n  \"timeZone\": \"Asia/Makassar\",\n  \"locale\": \"id-ID\"\n}",

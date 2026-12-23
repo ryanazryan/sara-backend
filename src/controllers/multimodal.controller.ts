@@ -3,7 +3,7 @@ import { mediaType, MAX_MEDIA_BYTES, MediaError, type SourceType } from "../vali
 import { extractMedia, mediaConfig, MAX_MEDIA_IN_FLIGHT } from "../services/multimodal.service.js";
 const parser = raw({type:()=>true,limit:MAX_MEDIA_BYTES,inflate:false});
 let admitted = 0;
-function send(res:Response,status:number,code:string,message:string) { res.status(status).json({success:false,code,message}); }
+function send(res:Response,status:number,code:string,message:string) { res.locals.errorCode=code; res.status(status).json({success:false,code,message}); }
 // Auth and the three rate limiters run BEFORE raw upload parsing.
 export function readMedia(source:SourceType):RequestHandler {
   return (req,res,next)=>{

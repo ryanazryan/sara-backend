@@ -8,7 +8,8 @@ import { historyCursor, attributeHistory } from "./history-actor.service.js";
 import { busyEndSql, busyStatusSql } from "./schedule-conflict.service.js";
 import { pointConflicts, type BusyActivity } from "./conversation-draft.service.js";
 import { internalConflicts } from "./nlp-batch-confirm.service.js";
-import { type ParsedConversationTurnRequest } from "../validators/conversation-turn.validators.js";
+import { MAX_V2_ATTACHMENT_TEXT_LENGTH, type AttachmentReview, type ParsedConversationTurnRequest } from "../validators/conversation-turn.validators.js";
+import { buildRecentContext, pendingAttachmentIds, MAX_RECENT_MESSAGES, type HistoryEntry } from "./conversation-v2-context.service.js";
 import { applyModel, fail, hash, isAcknowledgement, json, previewItems, selectItems, sqlDate, type Item, type ModelTurn } from "./conversation-v2-domain.service.js";
 import { callConversationModel, type ModelContext } from "./conversation-v2-model.service.js";
 
@@ -45,11 +46,45 @@ async function view(db:PoolConnection,uid:number,d:Draft|null){
   const meta={id:d.idDraft,version,state,expiresAt:d.expiresAt};
   return {draft:source.length===1?{...list[0],...meta}:{...meta,structuredDraft:null,missingFields:[],issues:[],conflicts:[],options:[]},items:source.length>1?list:[]};
 }
-async function attachments(db:PoolConnection,uid:number,ids:string[]|undefined):Promise<ModelContext["attachments"]>{
-  const list:ModelContext["attachments"]=[];let total=0;
-  for(const id of ids??[]){const [rows]=await db.execute<RowDataPacket[]>("SELECT sourceType,extractedText FROM ai_conversation_v2_attachments WHERE idAttachment=? AND idPengguna=? AND expiresAt>UTC_TIMESTAMP(6)",[id,uid]);if(!rows[0])fail(404,"ATTACHMENT_NOT_FOUND","Attachment not found or expired");const text=String(rows[0].extractedText);total+=text.length;if(total>4096)fail(422,"ATTACHMENT_TEXT_TOO_LONG","Combined attachment text exceeds 4096 characters");list.push({sourceType:String(rows[0].sourceType),text});}return list;
+type ResolvedAttachment = { id: string; sourceType: string; text: string; originalText: string; expiresAt: string };
+async function attachments(db:PoolConnection,uid:number,ids:string[]|undefined,reviews:AttachmentReview[] = [],allowMissing = false):Promise<{list:ResolvedAttachment[];unavailable:boolean}> {
+  const list:ResolvedAttachment[]=[];
+  let total=0,unavailable=false;
+  const edited = new Map(reviews.map(review => [review.attachmentId, review.extractedText]));
+  for(const id of ids??[]) {
+    const [rows]=await db.execute<RowDataPacket[]>("SELECT sourceType,extractedText,DATE_FORMAT(expiresAt,'%Y-%m-%d %H:%i:%s.%f') AS expiresAt FROM ai_conversation_v2_attachments WHERE idAttachment=? AND idPengguna=? AND expiresAt>UTC_TIMESTAMP(6)",[id,uid]);
+    if(!rows[0]) {
+      if (allowMissing) {unavailable=true;continue;}
+      fail(404,"ATTACHMENT_NOT_FOUND","Attachment not found or expired");
+    }
+    const originalText=String(rows[0].extractedText),text=edited.get(id)??originalText;
+    total+=text.length;
+    if(total>MAX_V2_ATTACHMENT_TEXT_LENGTH)fail(422,"ATTACHMENT_TEXT_TOO_LONG","Combined attachment text exceeds 4096 characters");
+    list.push({id,sourceType:String(rows[0].sourceType),text,originalText,expiresAt:String(rows[0].expiresAt)});
+  }
+  // Do not supply a partial set of prior attachments: the model should ask for a fresh upload instead.
+  return {list:unavailable ? [] : list,unavailable};
 }
-async function recent(db:PoolConnection,id:string):Promise<ModelContext["recent"]>{const [rows]=await db.execute<RowDataPacket[]>("SELECT role,contentJson FROM ai_conversation_messages WHERE idConversation=? ORDER BY idMessage DESC LIMIT 6",[id]);return rows.reverse().map(r=>{const c=json<Record<string,unknown>>(r.contentJson);return {role:String(r.role),text:String(c.text??c.reply??"").slice(0,500)};});}
+async function history(db:PoolConnection,id:string):Promise<HistoryEntry[]> {
+  const [rows]=await db.execute<RowDataPacket[]>(`SELECT role,contentJson FROM ai_conversation_messages WHERE idConversation=? ORDER BY idMessage DESC LIMIT ${MAX_RECENT_MESSAGES}`,[id]);
+  return rows.map(r=>({role:String(r.role),content:json<Record<string,unknown>>(r.contentJson)}));
+}
+// The reviewed copy is immutable and expires with its original. No raw or edited text is copied into conversation history.
+async function persistReviewedAttachments(db:PoolConnection,uid:number,items:ResolvedAttachment[]):Promise<string[]> {
+  const changed=items.filter(a=>a.text!==a.originalText).length;
+  if(changed) {
+    const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversation_v2_attachments WHERE idPengguna=? AND expiresAt>UTC_TIMESTAMP(6)",[uid]);
+    if(Number(rows[0].n)+changed>30)fail(409,"ATTACHMENT_LIMIT","Wait for existing attachments to expire");
+  }
+  const ids:string[]=[];
+  for(const a of items) {
+    if(a.text===a.originalText) {ids.push(a.id);continue;}
+    const id=randomUUID();
+    await db.execute("INSERT INTO ai_conversation_v2_attachments (idAttachment,idPengguna,sourceType,extractedText,expiresAt,createdAt) VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))",[id,uid,a.sourceType,a.text,a.expiresAt]);
+    ids.push(id);
+  }
+  return ids;
+}
 function resultBase(id:string,reply:string,status:string,v:Awaited<ReturnType<typeof view>>,saved:unknown[]=[],replayed=false){return {conversationId:id,turnId:randomUUID(),reply,status,...v,saved,replayed,serverTime:new Date().toISOString()};}
 
 async function message(uid:number,turn:Message,model:(ctx:ModelContext)=>Promise<ModelTurn>){
@@ -61,13 +96,19 @@ async function message(uid:number,turn:Message,model:(ctx:ModelContext)=>Promise
     const draft=t?await latest(db,t.idConversation):null;
     if(t)await countMessages(db,t.idConversation,2);
     const active=isActive(draft)?json<Item[]>(draft.itemsJson):[];
-    const context:ModelContext={text:turn.text??"",timeZone:t?.timeZone??turn.timeZone??"Asia/Jakarta",referenceAt:new Date().toISOString(),recent:t?await recent(db,t.idConversation):[],active,attachments:await attachments(db,uid,turn.attachmentIds)};
-    return {prior:null,t,draft,context} as const;
+    const entries=t?await history(db,t.idConversation):[];
+    const explicit=!!turn.attachmentIds?.length;
+    const attachmentIds=explicit?turn.attachmentIds!:pendingAttachmentIds(entries);
+    const resolved=await attachments(db,uid,attachmentIds,turn.attachmentReviews,!explicit);
+    const context:ModelContext={text:turn.text??"",timeZone:t?.timeZone??turn.timeZone??"Asia/Jakarta",referenceAt:new Date().toISOString(),recent:buildRecentContext(entries),active,attachments:resolved.list.map(({sourceType,text})=>({sourceType,text})),attachmentContextUnavailable:resolved.unavailable};
+    const lastStatus=entries[0]?.role==="ASSISTANT"?entries[0].content.status:undefined;
+    return {prior:null,t,draft,context,explicit,attachmentIds:resolved.list.map(a=>a.id),lastStatus,attachmentContextIds:attachmentIds} as const;
   });
   if(snap.prior)return snap.prior;
-  const {t,draft,context}=snap;
+  const {t,draft,context,explicit,attachmentIds,lastStatus,attachmentContextIds}=snap;
   if(!context)throw new Error("Missing snapshot");
-  const ack=!!context.active.length&&!context.attachments.length&&isAcknowledgement(context.text);
+  // Acknowledgement is local only when a complete reviewed draft is already awaiting confirmation.
+  const ack=!!context.active.length&&context.active.every(i=>i.state==="READY")&&!context.attachments.length&&!context.attachmentContextUnavailable&&(lastStatus==="draft_ready"||lastStatus==="awaiting_confirmation")&&isAcknowledgement(context.text);
   const m=ack?null:await model(context);
   const proposed=m?applyModel(m,context.active,Date.now()):null;
   // Phase B: re-acquire owner lock, check the snapshot and all invariants again, then commit.
@@ -77,7 +118,8 @@ async function message(uid:number,turn:Message,model:(ctx:ModelContext)=>Promise
     if(t){id=t.idConversation;const current=await owned(db,uid,id);if(Number(current.turnRevision)!==Number(t.turnRevision))fail(409,"STALE_TURN","Conversation changed; reload and retry with a new turn ID");live=await latest(db,id);if((draft?.idDraft??null)!==(live?.idDraft??null))fail(409,"STALE_DRAFT","Draft changed");if(context.active.length&&!isActive(live))fail(409,"DRAFT_EXPIRED","Draft expired during this turn");await countMessages(db,id,2);}
     else{const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversations WHERE idPengguna=?",[uid]);if(Number(rows[0].n)>=MAX_THREADS)fail(409,"CONVERSATION_LIMIT","Delete an unused conversation first");id=randomUUID();await db.execute("INSERT INTO ai_conversations (idConversation,idPengguna,title,timeZone,apiVersion,turnRevision,createdAt,updatedAt) VALUES (?,?,?,?,2,0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[id,uid,(turn.text??"Lampiran jadwal").slice(0,100),context.timeZone]);}
     // Recheck attachment ownership/expiry after the provider call. No raw binary is retained.
-    if(turn.attachmentIds?.length)await attachments(db,uid,turn.attachmentIds);
+    const resolvedAgain=await attachments(db,uid,attachmentIds,turn.attachmentReviews);
+    const usedIds=explicit?await persistReviewedAttachments(db,uid,resolvedAgain.list):attachmentIds;
     if(proposed){await checkGroups(db,uid,proposed);const draftId=randomUUID(),version=Number(live?.draftVersion??0)+1;const expiry=new Date(Date.now()+TTL).toISOString();await db.execute("INSERT INTO ai_conversation_v2_drafts (idDraft,idConversation,draftVersion,itemsJson,expiresAt,createdAt) VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))",[draftId,id,version,JSON.stringify(proposed),sqlDate(expiry)]);live=await latest(db,id);}
     const v=await view(db,uid,live);
     const ready=isActive(live)&&json<Item[]>(live.itemsJson).every(i=>i.state==="READY");
@@ -86,7 +128,7 @@ async function message(uid:number,turn:Message,model:(ctx:ModelContext)=>Promise
     else if(proposed){status=ready?"draft_ready":"needs_clarification";reply=ready?"Draft sudah disiapkan. Tinjau jadwal sebelum menyimpan.":m!.reply;}
     else{status=m?.intent==="unsupported"?"unsupported":m?.intent==="clarify"||m?.intent==="revise"?"needs_clarification":"informational";reply=m?.reply??"Silakan jelaskan rencanamu.";}
     const out=resultBase(id,reply,status,v);
-    await db.execute("INSERT INTO ai_conversation_messages (idConversation,role,contentJson,createdAt) VALUES (?,'USER',?,UTC_TIMESTAMP(6)),(?,'ASSISTANT',?,UTC_TIMESTAMP(6))",[id,JSON.stringify({text:turn.text??"[Lampiran]",attachmentIds:turn.attachmentIds??[],sourceTypes:context.attachments.map(a=>a.sourceType)}),id,JSON.stringify({reply,status,draftVersion:live?.draftVersion??null})]);
+    await db.execute("INSERT INTO ai_conversation_messages (idConversation,role,contentJson,createdAt) VALUES (?,'USER',?,UTC_TIMESTAMP(6)),(?,'ASSISTANT',?,UTC_TIMESTAMP(6))",[id,JSON.stringify({text:turn.text??"[Lampiran]",attachmentIds:explicit?usedIds:[],sourceTypes:explicit?context.attachments.map(a=>a.sourceType):[],...(!explicit&&attachmentContextIds.length?{contextAttachmentIds:attachmentContextIds}:{})}),id,JSON.stringify({reply,status,draftVersion:live?.draftVersion??null})]);
     await bump(db,uid,id);return saveTurn(db,uid,id,turn,out);
   });
 }
@@ -201,4 +243,4 @@ export async function listV2(uid:number,limit:number,offset:number,q="") {
 
 export async function readV2(uid:number,id:string){return ownerTransaction(uid,async db=>{const t=await owned(db,uid,id),d=await latest(db,id);const [rows]=await db.execute<RowDataPacket[]>("SELECT CAST(idMessage AS CHAR) AS idMessage,role,contentJson,DATE_FORMAT(createdAt,'%Y-%m-%dT%H:%i:%s.%fZ') AS createdAt FROM ai_conversation_messages WHERE idConversation=? ORDER BY idMessage ASC LIMIT 101",[id]);return {...t,...await view(db,uid,d),saved:d?.confirmedHash?json(d.savedJson):[],messages:rows.map(r=>({idMessage:r.idMessage,role:r.role,content:json(r.contentJson),createdAt:r.createdAt}))};});}
 export async function deleteV2(uid:number,id:string){await ownerTransaction(uid,async db=>{await owned(db,uid,id);await db.execute("DELETE FROM ai_conversations WHERE idConversation=? AND idPengguna=? AND apiVersion=2",[id,uid]);});}
-export async function storeAttachment(uid:number,sourceType:string,text:string){if(!text.trim()||text.length>4096)fail(422,"INVALID_ATTACHMENT_TEXT","Attachment text must contain 1-4096 characters");return ownerTransaction(uid,async db=>{await db.execute("DELETE FROM ai_conversation_v2_attachments WHERE idPengguna=? AND expiresAt<=UTC_TIMESTAMP(6)",[uid]);const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversation_v2_attachments WHERE idPengguna=?",[uid]);if(Number(rows[0].n)>=30)fail(409,"ATTACHMENT_LIMIT","Wait for existing attachments to expire");const id=randomUUID(),expiresAt=new Date(Date.now()+60*60_000).toISOString();await db.execute("INSERT INTO ai_conversation_v2_attachments (idAttachment,idPengguna,sourceType,extractedText,expiresAt,createdAt) VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))",[id,uid,sourceType,text,sqlDate(expiresAt)]);return {attachmentId:id,sourceType,extractedText:text,requiresReview:true,expiresAt};});}
+export async function storeAttachment(uid:number,sourceType:string,text:string){if(!text.trim()||text.length>MAX_V2_ATTACHMENT_TEXT_LENGTH)fail(422,"INVALID_ATTACHMENT_TEXT","Attachment text must contain 1-4096 characters");return ownerTransaction(uid,async db=>{await db.execute("DELETE FROM ai_conversation_v2_attachments WHERE idPengguna=? AND expiresAt<=UTC_TIMESTAMP(6)",[uid]);const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversation_v2_attachments WHERE idPengguna=?",[uid]);if(Number(rows[0].n)>=30)fail(409,"ATTACHMENT_LIMIT","Wait for existing attachments to expire");const id=randomUUID(),expiresAt=new Date(Date.now()+60*60_000).toISOString();await db.execute("INSERT INTO ai_conversation_v2_attachments (idAttachment,idPengguna,sourceType,extractedText,expiresAt,createdAt) VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))",[id,uid,sourceType,text,sqlDate(expiresAt)]);return {attachmentId:id,sourceType,extractedText:text,requiresReview:true,expiresAt};});}

@@ -1,6 +1,11 @@
 ﻿import { parseConfirmRequest, validInterpretationId } from "./nlp.validators.js";
 import type { ConfirmOverrides, Validation } from "./nlp.validators.js";
 
+export const MAX_V2_TEXT_LENGTH = 4096;
+export const MAX_V2_ATTACHMENT_TEXT_LENGTH = 4096;
+export type AttachmentReview = { attachmentId: string; extractedText: string };
+const invalidControl = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+
 export type ConversationTurnAction = "message" | "confirm";
 
 export interface ConversationConfirmInput {
@@ -19,6 +24,7 @@ export type ParsedConversationTurnRequest =
       timeZone?: string;
       locale?: string;
       attachmentIds?: string[];
+      attachmentReviews?: AttachmentReview[];
     }
   | {
       conversationId: string;
@@ -70,6 +76,7 @@ export function parseConversationTurnRequest(
     "timeZone",
     "locale",
     "attachmentIds",
+    "attachmentReviews",
     "confirmation",
   ] as const;
 
@@ -123,14 +130,38 @@ export function parseConversationTurnRequest(
       if (!trimmed && (!attachmentIds || attachmentIds.length === 0)) {
         return invalid("text is required when attachmentIds is empty");
       }
-      if (trimmed && ((trimmed.length < 4 && !/^(?:ok(?:e|ay)?|ya|sip)[.!?]*$/i.test(trimmed)) || trimmed.length > 500)) {
-        return invalid("text must be between 4 and 500 characters");
+      if (trimmed.length > MAX_V2_TEXT_LENGTH || invalidControl.test(trimmed)) {
+        return invalid("text must contain 1-4096 characters and no unsupported control characters");
       }
       if (trimmed) {
         text = trimmed;
       }
     } else if (!attachmentIds || attachmentIds.length === 0) {
       return invalid("text or attachmentIds is required when action is 'message'");
+    }
+
+    let attachmentReviews: AttachmentReview[] | undefined;
+    if (body.attachmentReviews !== undefined) {
+      if (!Array.isArray(body.attachmentReviews) || !body.attachmentReviews.length || body.attachmentReviews.length > 10) {
+        return invalid("attachmentReviews must contain 1-10 reviewed attachments");
+      }
+      const ids = new Set((attachmentIds ?? []).map(id => id.toLowerCase()));
+      const reviewed = new Set<string>();
+      let total = 0;
+      attachmentReviews = [];
+      for (const item of body.attachmentReviews) {
+        if (!isRecord(item) || !hasOnlyKeys(item, ["attachmentId", "extractedText"]) || !isValidUuid(item.attachmentId) || typeof item.extractedText !== "string") {
+          return invalid("Each attachment review requires attachmentId and extractedText");
+        }
+        const id = item.attachmentId.trim().toLowerCase();
+        const text = item.extractedText.trim();
+        total += text.length;
+        if (!ids.has(id) || reviewed.has(id) || !text || total > MAX_V2_ATTACHMENT_TEXT_LENGTH || invalidControl.test(text)) {
+          return invalid("Reviewed attachments must be distinct, belong to attachmentIds, and contain 1-4096 combined characters");
+        }
+        reviewed.add(id);
+        attachmentReviews.push({ attachmentId: id, extractedText: text });
+      }
     }
 
     let timeZone: string | undefined;
@@ -163,6 +194,7 @@ export function parseConversationTurnRequest(
         ...(timeZone !== undefined ? { timeZone } : {}),
         ...(locale !== undefined ? { locale } : {}),
         ...(attachmentIds !== undefined ? { attachmentIds } : {}),
+        ...(attachmentReviews !== undefined ? { attachmentReviews } : {}),
       },
     };
   }
@@ -177,9 +209,10 @@ export function parseConversationTurnRequest(
     body.text !== undefined ||
     body.timeZone !== undefined ||
     body.locale !== undefined ||
-    body.attachmentIds !== undefined
+    body.attachmentIds !== undefined ||
+    body.attachmentReviews !== undefined
   ) {
-    return invalid("text, timeZone, locale, and attachmentIds are not allowed on 'confirm'");
+    return invalid("text, timeZone, locale, attachmentIds and attachmentReviews are not allowed on 'confirm'");
   }
 
   const conf = isRecord(body.confirmation) ? body.confirmation : null;
