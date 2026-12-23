@@ -6,7 +6,7 @@ export type LogLevel = "info" | "warn" | "error";
 
 const allowedKeys = [
   "requestId", "method", "route", "statusCode", "durationMs",
-  "errorType", "errorCode", "signal", "port", "exitCode",
+  "errorType", "errorCode", "signal", "port", "exitCode", "attempt",
   "due", "expired", "queued", "accepted", "retried", "failed", "skipped",
 ] as const;
 
