@@ -1,3 +1,4 @@
+import { fetchInferenceWithRetry } from "./ai-provider-retry.service.js";
 import { MediaError, validateMedia, type MediaType } from "../validators/multimodal.validators.js";
 const MAX_RESPONSE_BYTES = 128 * 1024;
 export const MAX_EXTRACTED_CHARS = 4096;
@@ -54,7 +55,7 @@ export async function extractMedia(body: unknown, mime: MediaType, env: NodeJS.P
   inFlight++;
   const signal = AbortSignal.timeout(45_000);
   try {
-    const response = await request(`${GEMINI}${config.model}:generateContent`,{
+    const response = await fetchInferenceWithRetry("media",request,`${GEMINI}${config.model}:generateContent`,{
       method:"POST", redirect:"error", signal,
       headers:{"Content-Type":"application/json","x-goog-api-key":config.key},
       body:JSON.stringify({systemInstruction:{parts:[{text:SYSTEM}]},contents:[{role:"user",parts:[{text:"Transcribe the attachment."},{inlineData:{mimeType:mime,data:bytes.toString("base64")}}]}],generationConfig:{candidateCount:1,temperature:0,maxOutputTokens:4096,responseMimeType:"application/json",responseSchema:{type:"OBJECT",properties:{extractedText:{type:"STRING"}},required:["extractedText"]}}}),

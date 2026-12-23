@@ -31,3 +31,11 @@ export function pendingAttachmentIds(history: HistoryEntry[]): string[] {
   }
   return [];
 }
+
+/** Explicit null means the latest exchange has no current draft.
+ * Missing metadata is retained for legacy conversations.
+ */
+export function referencesCurrentDraft(latest: HistoryEntry | undefined, version: number): boolean {
+  if (latest?.role !== "ASSISTANT" || !Object.hasOwn(latest.content, "draftVersion")) return true;
+  return latest.content.draftVersion === version;
+}
