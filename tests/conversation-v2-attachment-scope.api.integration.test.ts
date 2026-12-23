@@ -69,8 +69,9 @@ test("new attachment does not revive earlier drafts; provider retries preserve t
     if (!server.listening) await once(server, "listening");
     const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/api/v2/ai";
     const [user] = await pool.execute<ResultSetHeader>("INSERT INTO Pengguna(nama,email,password,tanggalDaftar,emailVerifiedAt) VALUES (?,?,?,CURRENT_DATE(),UTC_TIMESTAMP())", ["V2 scope test", randomUUID()+"@example.test", "test-dummy"]);
-    uid = user.insertId;
-    const token = await issueAccessToken(uid);
+    const userId = user.insertId;
+    uid = userId;
+    const token = await issueAccessToken(userId);
     const auth = { Authorization: "Bearer " + token };
     const call = async (path: string, body?: object) => {
       const response = await realFetch(base + path, body ? {
@@ -82,7 +83,7 @@ test("new attachment does not revive earlier drafts; provider retries preserve t
       conversationId, action: "message", clientTurnId: randomUUID(), timeZone: "Asia/Makassar", ...fields,
     });
     const count = async () => {
-      const [rows] = await pool.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM Aktivitas WHERE idPengguna=?", [uid]);
+      const [rows] = await pool.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM Aktivitas WHERE idPengguna=?", [userId]);
       return Number(rows[0].n);
     };
     const old = await call("/conversation", msg(null, { text: "Draf lama" }));
