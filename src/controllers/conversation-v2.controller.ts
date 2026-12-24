@@ -17,7 +17,6 @@ export const turnV2=respond(async(req,res)=>{
   const p=parseConversationTurnRequest(req.body);if(!p.ok)fail(422,"INVALID_INPUT",p.message);const turn=p.data;
   turn.clientTurnId=turn.clientTurnId.toLowerCase();if(turn.conversationId)turn.conversationId=turn.conversationId.toLowerCase();
   if(turn.action==="message"){
-    if(turn.locale&&turn.locale!=="id-ID")fail(422,"INVALID_LOCALE","Only id-ID locale is supported");
     if(turn.attachmentIds){turn.attachmentIds=turn.attachmentIds.map(x=>x.toLowerCase());if(new Set(turn.attachmentIds).size!==turn.attachmentIds.length)fail(422,"INVALID_ATTACHMENT","Duplicate attachment IDs");}
   }else{
     if(turn.confirmation.allowOverlap)fail(422,"OVERLAP_DISABLED","Conflict overrides are not enabled");

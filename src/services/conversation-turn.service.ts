@@ -8,7 +8,7 @@ import { historyCursor, attributeHistory } from "./history-actor.service.js";
 import { busyEndSql, busyStatusSql } from "./schedule-conflict.service.js";
 import { pointConflicts, type BusyActivity } from "./conversation-draft.service.js";
 import { internalConflicts } from "./nlp-batch-confirm.service.js";
-import { MAX_V2_ATTACHMENT_TEXT_LENGTH, type AttachmentReview, type ParsedConversationTurnRequest } from "../validators/conversation-turn.validators.js";
+import { MAX_V2_ATTACHMENT_TEXT_LENGTH, type AttachmentReview, type ConversationLocale, type ParsedConversationTurnRequest } from "../validators/conversation-turn.validators.js";
 import { buildRecentContext, pendingAttachmentIds, referencesCurrentDraft, MAX_RECENT_MESSAGES, type HistoryEntry } from "./conversation-v2-context.service.js";
 import { applyModel, fail, hash, isAcknowledgement, json, previewItems, selectItems, sqlDate, type Item, type ModelTurn } from "./conversation-v2-domain.service.js";
 import { callConversationModel, type ModelContext } from "./conversation-v2-model.service.js";
@@ -85,6 +85,7 @@ async function persistReviewedAttachments(db:PoolConnection,uid:number,items:Res
   }
   return ids;
 }
+const localized = (locale: ConversationLocale | undefined, id: string, en: string) => locale === "en-EN" ? en : id;
 function resultBase(id:string,reply:string,status:string,v:Awaited<ReturnType<typeof view>>,saved:unknown[]=[],replayed=false){return {conversationId:id,turnId:randomUUID(),reply,status,...v,saved,replayed,serverTime:new Date().toISOString()};}
 
 async function message(uid:number,turn:Message,model:(ctx:ModelContext)=>Promise<ModelTurn>){
@@ -103,7 +104,7 @@ async function message(uid:number,turn:Message,model:(ctx:ModelContext)=>Promise
     const active=!explicit&&currentDraft&&isActive(draft)?json<Item[]>(draft.itemsJson):[];
     const attachmentIds=explicit?turn.attachmentIds!:pendingAttachmentIds(entries);
     const resolved=await attachments(db,uid,attachmentIds,turn.attachmentReviews,!explicit);
-    const context:ModelContext={text:turn.text??"",timeZone:t?.timeZone??turn.timeZone??"Asia/Jakarta",referenceAt:new Date().toISOString(),recent:buildRecentContext(entries),active,attachments:resolved.list.map(({sourceType,text})=>({sourceType,text})),attachmentContextUnavailable:resolved.unavailable};
+    const context:ModelContext={locale:turn.locale,text:turn.text??"",timeZone:t?.timeZone??turn.timeZone??"Asia/Jakarta",referenceAt:new Date().toISOString(),recent:buildRecentContext(entries),active,attachments:resolved.list.map(({sourceType,text})=>({sourceType,text})),attachmentContextUnavailable:resolved.unavailable};
     const lastStatus=entries[0]?.role==="ASSISTANT"?entries[0].content.status:undefined;
     return {prior:null,t,draft,currentDraft,context,explicit,attachmentIds:resolved.list.map(a=>a.id),lastStatus,attachmentContextIds:attachmentIds} as const;
   });
@@ -119,7 +120,7 @@ async function message(uid:number,turn:Message,model:(ctx:ModelContext)=>Promise
     const prior=await replay(db,uid,turn);if(prior)return prior;
     let id:string;let live:Draft|null=null;
     if(t){id=t.idConversation;const current=await owned(db,uid,id);if(Number(current.turnRevision)!==Number(t.turnRevision))fail(409,"STALE_TURN","Conversation changed; reload and retry with a new turn ID");live=await latest(db,id);if((draft?.idDraft??null)!==(live?.idDraft??null))fail(409,"STALE_DRAFT","Draft changed");if(context.active.length&&(ack||m?.draftPatch!=null)&&!isActive(live))fail(409,"DRAFT_EXPIRED","Draft expired during this turn");await countMessages(db,id,2);}
-    else{const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversations WHERE idPengguna=?",[uid]);if(Number(rows[0].n)>=MAX_THREADS)fail(409,"CONVERSATION_LIMIT","Delete an unused conversation first");id=randomUUID();await db.execute("INSERT INTO ai_conversations (idConversation,idPengguna,title,timeZone,apiVersion,turnRevision,createdAt,updatedAt) VALUES (?,?,?,?,2,0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[id,uid,(turn.text??"Lampiran jadwal").slice(0,100),context.timeZone]);}
+    else{const [rows]=await db.execute<RowDataPacket[]>("SELECT COUNT(*) AS n FROM ai_conversations WHERE idPengguna=?",[uid]);if(Number(rows[0].n)>=MAX_THREADS)fail(409,"CONVERSATION_LIMIT","Delete an unused conversation first");id=randomUUID();await db.execute("INSERT INTO ai_conversations (idConversation,idPengguna,title,timeZone,apiVersion,turnRevision,createdAt,updatedAt) VALUES (?,?,?,?,2,0,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[id,uid,(turn.text??localized(turn.locale,"Lampiran jadwal","Schedule attachment")).slice(0,100),context.timeZone]);}
     // Recheck attachment ownership/expiry after the provider call. No raw binary is retained.
     const resolvedAgain=await attachments(db,uid,attachmentIds,turn.attachmentReviews);
     const usedIds=explicit?await persistReviewedAttachments(db,uid,resolvedAgain.list):attachmentIds;
@@ -133,9 +134,9 @@ async function message(uid:number,turn:Message,model:(ctx:ModelContext)=>Promise
     const v=await view(db,uid,visible);
     const ready=isActive(visible)&&json<Item[]>(visible.itemsJson).every(i=>i.state==="READY");
     let status:string,reply:string;
-    if(ack){status=ready?"awaiting_confirmation":"needs_clarification";reply=ready?"Tinjau jadwal ini, lalu tekan konfirmasi untuk menyimpan.":"Lengkapi detail jadwal yang masih kurang sebelum menyimpan.";}
-    else if(proposed){status=ready?"draft_ready":"needs_clarification";reply=ready?"Draft sudah disiapkan. Tinjau jadwal sebelum menyimpan.":m!.reply;}
-    else{status=m?.intent==="unsupported"?"unsupported":m?.intent==="clarify"||m?.intent==="revise"?"needs_clarification":"informational";reply=m?.reply??"Silakan jelaskan rencanamu.";}
+    if(ack){status=ready?"awaiting_confirmation":"needs_clarification";reply=ready?localized(turn.locale,"Tinjau jadwal ini, lalu tekan konfirmasi untuk menyimpan.","Review the schedule, then confirm to save it."):localized(turn.locale,"Lengkapi detail jadwal yang masih kurang sebelum menyimpan.","Complete the missing schedule details before saving.");}
+    else if(proposed){status=ready?"draft_ready":"needs_clarification";reply=ready?localized(turn.locale,"Draft sudah disiapkan. Tinjau jadwal sebelum menyimpan.","Your draft is ready. Review the schedule before saving."):m!.reply;}
+    else{status=m?.intent==="unsupported"?"unsupported":m?.intent==="clarify"||m?.intent==="revise"?"needs_clarification":"informational";reply=m?.reply??localized(turn.locale,"Silakan jelaskan rencanamu.","Tell me about your plans.");}
     const out=resultBase(id,reply,status,v);
     await db.execute("INSERT INTO ai_conversation_messages (idConversation,role,contentJson,createdAt) VALUES (?,'USER',?,UTC_TIMESTAMP(6)),(?,'ASSISTANT',?,UTC_TIMESTAMP(6))",[id,JSON.stringify({text:turn.text??"[Lampiran]",attachmentIds:explicit?usedIds:[],sourceTypes:explicit?context.attachments.map(a=>a.sourceType):[],...(!explicit&&attachmentContextIds.length?{contextAttachmentIds:attachmentContextIds}:{})}),id,JSON.stringify({reply,status,draftVersion:visible?Number(visible.draftVersion):null})]);
     await bump(db,uid,id);return saveTurn(db,uid,id,turn,out);
@@ -147,7 +148,7 @@ async function confirm(uid:number,turn:Confirmation,res:Response){return ownerTr
   if(!d||Number(d.draftVersion)!==turn.confirmation.draftVersion)fail(409,"STALE_DRAFT","Draft version is stale");
   const original=json<Item[]>(d.itemsJson);const selection=turn.confirmation.itemIds??(original.length===1?[original[0].itemId]:[]);
   const confHash=hash({version:turn.confirmation.draftVersion,itemIds:[...selection].sort(),overrides:turn.confirmation.overrides??{},allowOverlap:false});
-  if(d.confirmedHash){if(d.confirmedHash!==confHash)fail(409,"CONFIRM_PAYLOAD_CONFLICT","Draft already confirmed with another selection or overrides");const saved=json<unknown[]>(d.savedJson);return saveTurn(db,uid,t.idConversation,turn,resultBase(t.idConversation,"Jadwal sudah tersimpan.","saved",await view(db,uid,d),saved,true));}
+  if(d.confirmedHash){if(d.confirmedHash!==confHash)fail(409,"CONFIRM_PAYLOAD_CONFLICT","Draft already confirmed with another selection or overrides");const saved=json<unknown[]>(d.savedJson);return saveTurn(db,uid,t.idConversation,turn,resultBase(t.idConversation,localized(turn.locale,"Jadwal sudah tersimpan.","The schedule is already saved."),"saved",await view(db,uid,d),saved,true));}
   if(!isActive(d))fail(409,"DRAFT_EXPIRED","Draft expired; create a new draft");
   if(turn.confirmation.allowOverlap)fail(422,"OVERLAP_DISABLED","Conflict overrides are not enabled");
   const items=selectItems(original,turn.confirmation.itemIds,turn.confirmation.overrides,Date.now());
@@ -164,7 +165,7 @@ async function confirm(uid:number,turn:Confirmation,res:Response){return ownerTr
     const [activity]=await db.execute<RowDataPacket[]>(`SELECT ${activityCols} FROM Aktivitas WHERE idAktivitas=? AND idPengguna=?`,[inserted.insertId,uid]);if(!activity[0])throw new Error("Created activity missing");saved.push({itemId:i.itemId,activity:activity[0],reminder});
   }
   const [updated]=await db.execute<ResultSetHeader>("UPDATE ai_conversation_v2_drafts SET confirmedHash=?,savedJson=? WHERE idDraft=? AND confirmedHash IS NULL",[confHash,JSON.stringify(saved),d.idDraft]);if(updated.affectedRows!==1)throw new Error("Draft confirmation changed unexpectedly");
-  await bump(db,uid,t.idConversation);const confirmed=await latest(db,t.idConversation);const out=resultBase(t.idConversation,"Jadwal berhasil disimpan.","saved",await view(db,uid,confirmed),saved);
+  await bump(db,uid,t.idConversation);const confirmed=await latest(db,t.idConversation);const out=resultBase(t.idConversation,localized(turn.locale,"Jadwal berhasil disimpan.","The schedule was saved successfully."),"saved",await view(db,uid,confirmed),saved);
   await db.execute("INSERT INTO ai_conversation_messages (idConversation,role,contentJson,createdAt) VALUES (?,'ASSISTANT',?,UTC_TIMESTAMP(6))",[t.idConversation,JSON.stringify({reply:out.reply,status:out.status,draftVersion:d.draftVersion,saved})]);
   return saveTurn(db,uid,t.idConversation,turn,out);
 });}
