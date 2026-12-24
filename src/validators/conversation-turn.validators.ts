@@ -6,6 +6,8 @@ export const MAX_V2_ATTACHMENT_TEXT_LENGTH = 4096;
 export type AttachmentReview = { attachmentId: string; extractedText: string };
 const invalidControl = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
+export type ConversationLocale = "id-ID" | "en-EN";
+
 export type ConversationTurnAction = "message" | "confirm";
 
 export interface ConversationConfirmInput {
@@ -22,7 +24,7 @@ export type ParsedConversationTurnRequest =
       action: "message";
       text?: string;
       timeZone?: string;
-      locale?: string;
+      locale?: ConversationLocale;
       attachmentIds?: string[];
       attachmentReviews?: AttachmentReview[];
     }
@@ -30,12 +32,12 @@ export type ParsedConversationTurnRequest =
       conversationId: string;
       clientTurnId: string;
       action: "confirm";
+      locale?: ConversationLocale;
       confirmation: ConversationConfirmInput;
     };
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const LOCALE_REGEX = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -91,6 +93,14 @@ export function parseConversationTurnRequest(
 
   if (body.action !== "message" && body.action !== "confirm") {
     return invalid("action must be either 'message' or 'confirm'");
+  }
+
+  let locale: ConversationLocale | undefined;
+  if (body.locale !== undefined) {
+    if (body.locale !== "id-ID" && body.locale !== "en-EN") {
+      return invalid("locale must be id-ID or en-EN");
+    }
+    locale = body.locale;
   }
 
   if (body.action === "message") {
@@ -172,18 +182,6 @@ export function parseConversationTurnRequest(
       timeZone = body.timeZone.trim();
     }
 
-    let locale: string | undefined;
-    if (body.locale !== undefined) {
-      if (
-        typeof body.locale !== "string" ||
-        !LOCALE_REGEX.test(body.locale.trim()) ||
-        body.locale.trim().length > 20
-      ) {
-        return invalid("locale must be a valid BCP-47 locale tag");
-      }
-      locale = body.locale.trim();
-    }
-
     return {
       ok: true,
       data: {
@@ -208,11 +206,10 @@ export function parseConversationTurnRequest(
   if (
     body.text !== undefined ||
     body.timeZone !== undefined ||
-    body.locale !== undefined ||
     body.attachmentIds !== undefined ||
     body.attachmentReviews !== undefined
   ) {
-    return invalid("text, timeZone, locale, attachmentIds and attachmentReviews are not allowed on 'confirm'");
+    return invalid("text, timeZone, attachmentIds and attachmentReviews are not allowed on 'confirm'");
   }
 
   const conf = isRecord(body.confirmation) ? body.confirmation : null;
@@ -270,6 +267,7 @@ export function parseConversationTurnRequest(
       conversationId,
       clientTurnId,
       action: "confirm",
+      ...(locale !== undefined ? { locale } : {}),
       confirmation: {
         draftVersion: conf.draftVersion,
         ...(itemIds !== undefined ? { itemIds } : {}),

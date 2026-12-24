@@ -53,9 +53,27 @@ test("V2 model forwards bounded history and untrusted attachment data, rejects t
       assert.equal(body.tools,undefined);return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify(modelResult)}}]});
     });
     assert.deepEqual(result,modelResult);
+    await callConversationModel({...ctx,locale:"en-EN"},async (_input,init)=>{
+      const body=JSON.parse(String(init?.body));
+      assert.match(body.messages[0].content,/reply exclusively in natural English/);
+      assert.match(body.messages[0].content,/Pertahankan nama aktivitas/);
+      return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify(modelResult)}}]});
+    });
     await assert.rejects(callConversationModel(ctx,badEnvelope({choices:[{finish_reason:"length",message:{content:JSON.stringify(modelResult)}}]})),errorCode);
     await assert.rejects(callConversationModel(ctx,badEnvelope({choices:[{finish_reason:"stop",message:{content:JSON.stringify(modelResult),tool_calls:[{id:"bad"}]}}]})),errorCode);
     await assert.rejects(callConversationModel(ctx,async()=>new Response("not JSON")),errorCode);
     await assert.rejects(callConversationModel(ctx,async()=>new Response("private provider error",{status:429})),(e:unknown)=>e instanceof Error&&"code" in e&&e.code==="NLP_RATE_LIMITED");
   }finally{for(const k of keys){if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k];}}
+});
+
+test("V2 supports both reply locales on message and confirmation; rejects unsupported locales",()=>{
+  const base={conversationId:"22222222-2222-4222-8222-222222222222",clientTurnId:"11111111-1111-4111-8111-111111111111"};
+  for(const locale of ["id-ID","en-EN"]){
+    const message=parseConversationTurnRequest({...base,action:"message",text:"Halo",locale});
+    assert.ok(message.ok);assert.equal(message.data.locale,locale);
+    const confirm=parseConversationTurnRequest({...base,action:"confirm",confirmation:{draftVersion:1},locale});
+    assert.ok(confirm.ok);assert.equal(confirm.data.locale,locale);
+  }
+  assert.equal(parseConversationTurnRequest({...base,action:"message",text:"Halo",locale:"fr-FR"}).ok,false);
+  assert.equal(parseConversationTurnRequest({...base,action:"confirm",confirmation:{draftVersion:1},locale:"fr-FR"}).ok,false);
 });
